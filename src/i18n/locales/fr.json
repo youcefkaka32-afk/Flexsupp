@@ -357,6 +357,9 @@
     }
   },
   "categories": {
+    "home_all": "Accueil (Catalogue & Nouveautés)",
+    "catalog": "Catalogue Accueil",
+    "new_products": "Nouveaux Produits",
     "protein": "Protéine",
     "protein_desc": "Protéines de haute qualité pour la récupération et la croissance musculaire",
     "creatine": "Créatine",

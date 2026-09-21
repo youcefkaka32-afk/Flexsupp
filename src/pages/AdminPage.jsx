@@ -928,6 +928,7 @@ function Spinner() { return <span className="admin-spinner" /> }
 // ── Product Modal ────────────────────────────────────────────
 function ProductModal({ product, brands, categories, onSave, onClose, saving }) {
   const isNew = !product
+  const [idTouched, setIdTouched] = useState(false)
   const [form, setForm] = useState(() => {
     if (!product) return {
       id: '', name: '', brand: brands[0]?.name || '', category: categories[0]?.id || '',
@@ -959,7 +960,26 @@ function ProductModal({ product, brands, categories, onSave, onClose, saving }) 
     }
   })
 
+  function slugify(text) {
+    return (text || '')
+      .toString()
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim()
+      .replace(/[^a-z0-9\s-]/g, '')
+      .replace(/[\s_-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+  }
+
   function set(field, value) { setForm(p => ({ ...p, [field]: value })) }
+
+  function handleNameChange(val) {
+    set('name', val)
+    if (isNew && !idTouched) {
+      set('id', slugify(val))
+    }
+  }
 
   return (
     <div className="admin-modal-overlay" onClick={onClose}>
@@ -974,12 +994,24 @@ function ProductModal({ product, brands, categories, onSave, onClose, saving }) 
 
               <div className="admin-form__field admin-form__field--full">
                 <label>ID unique *</label>
-                <input className="admin-input" value={form.id} onChange={e => set('id', e.target.value)} required placeholder="whey-gold-choc" />
+                <input
+                  className="admin-input"
+                  value={form.id}
+                  onChange={e => { setIdTouched(true); set('id', e.target.value) }}
+                  required
+                  placeholder="impact-diet-whey"
+                />
               </div>
 
               <div className="admin-form__field">
                 <label>Nom du produit *</label>
-                <input className="admin-input" value={form.name} onChange={e => set('name', e.target.value)} required placeholder="WHEY PROTEIN" />
+                <input
+                  className="admin-input"
+                  value={form.name}
+                  onChange={e => handleNameChange(e.target.value)}
+                  required
+                  placeholder="WHEY PROTEIN"
+                />
               </div>
 
               <div className="admin-form__field">
@@ -1297,11 +1329,17 @@ function ProductsTab({ products, categories, brands, onRefresh, addToast }) {
   // Live slot counts
   const catalogCount = products.filter(p => p.show_in_catalog === true).length
   const newCount     = products.filter(p => p.show_in_new === true).length
+  const homeCount    = products.filter(p => p.show_in_catalog === true || p.show_in_new === true).length
 
   const filtered = products.filter(p => {
     const q = search.toLowerCase()
     const matchSearch = !search || p.name?.toLowerCase().includes(q) || p.brand?.toLowerCase().includes(q)
-    const matchCat = filterCat === 'all' || p.category === filterCat
+    let matchCat = true
+    if (filterCat === 'all') matchCat = true
+    else if (filterCat === 'home') matchCat = p.show_in_catalog === true || p.show_in_new === true
+    else if (filterCat === 'catalog') matchCat = p.show_in_catalog === true
+    else if (filterCat === 'new') matchCat = p.show_in_new === true
+    else matchCat = p.category === filterCat
     return matchSearch && matchCat
   })
 
@@ -1348,8 +1386,19 @@ function ProductsTab({ products, categories, brands, onRefresh, addToast }) {
         updated_at: new Date().toISOString(),
       }
       if (isNew) {
+        // Pre-check for duplicate ID to prevent products_pkey error
+        const { data: existing } = await supabase.from('products').select('id').eq('id', payload.id).maybeSingle()
+        if (existing) {
+          addToast(`Un produit avec l'ID "${payload.id}" existe déjà. Veuillez modifier l'ID unique.`, 'error')
+          return
+        }
         const { error } = await supabase.from('products').insert(payload)
-        if (error) throw error
+        if (error) {
+          if (error.code === '23505' || error.message?.includes('duplicate key')) {
+            throw new Error(`Un produit avec l'ID "${payload.id}" existe déjà. Veuillez choisir un autre ID unique.`)
+          }
+          throw error
+        }
         addToast(`"${form.name}" créé !`)
       } else {
         const { error } = await supabase.from('products').update(payload).eq('id', form.id)
@@ -1420,9 +1469,18 @@ function ProductsTab({ products, categories, brands, onRefresh, addToast }) {
 
       {/* Slot counters */}
       <div className="admin-slot-counters">
-        <div className={`admin-slot${catalogCount >= CATALOG_MAX ? ' admin-slot--full' : catalogCount <= 3 ? ' admin-slot--low' : ''}`}>
-          <span className="admin-slot__icon">🏠</span>
-          <span className="admin-slot__label">Catalogue accueil</span>
+        <div
+          className={`admin-slot admin-slot--clickable${filterCat === 'catalog' ? ' admin-slot--active' : ''}${catalogCount >= CATALOG_MAX ? ' admin-slot--full' : catalogCount <= 3 ? ' admin-slot--low' : ''}`}
+          onClick={() => setFilterCat(filterCat === 'catalog' ? 'all' : 'catalog')}
+          role="button"
+          tabIndex={0}
+          title="Cliquer pour afficher uniquement les produits du catalogue"
+        >
+          <div className="admin-slot__head">
+            <span className="admin-slot__icon">🏠</span>
+            <span className="admin-slot__label">Catalogue accueil</span>
+            {filterCat === 'catalog' && <span className="admin-slot__active-badge">✓ Filtré</span>}
+          </div>
           <span className="admin-slot__count">{catalogCount} / {CATALOG_MAX}</span>
           <div className="admin-slot__bar">
             <div className="admin-slot__fill" style={{ width: `${Math.min(catalogCount / CATALOG_MAX * 100, 100)}%` }} />
@@ -1430,9 +1488,18 @@ function ProductsTab({ products, categories, brands, onRefresh, addToast }) {
           {catalogCount >= CATALOG_MAX && <span className="admin-slot__tag full">PLEIN</span>}
           {catalogCount <= 3 && catalogCount > 0 && <span className="admin-slot__tag low">BAS</span>}
         </div>
-        <div className={`admin-slot${newCount >= NEW_MAX ? ' admin-slot--full' : newCount <= 1 ? ' admin-slot--low' : ''}`}>
-          <span className="admin-slot__icon">✨</span>
-          <span className="admin-slot__label">Nouveaux produits</span>
+        <div
+          className={`admin-slot admin-slot--clickable${filterCat === 'new' ? ' admin-slot--active' : ''}${newCount >= NEW_MAX ? ' admin-slot--full' : newCount <= 1 ? ' admin-slot--low' : ''}`}
+          onClick={() => setFilterCat(filterCat === 'new' ? 'all' : 'new')}
+          role="button"
+          tabIndex={0}
+          title="Cliquer pour afficher uniquement les nouveaux produits"
+        >
+          <div className="admin-slot__head">
+            <span className="admin-slot__icon">✨</span>
+            <span className="admin-slot__label">Nouveaux produits</span>
+            {filterCat === 'new' && <span className="admin-slot__active-badge">✓ Filtré</span>}
+          </div>
           <span className="admin-slot__count">{newCount} / {NEW_MAX}</span>
           <div className="admin-slot__bar">
             <div className="admin-slot__fill" style={{ width: `${Math.min(newCount / NEW_MAX * 100, 100)}%` }} />
@@ -1448,12 +1515,59 @@ function ProductsTab({ products, categories, brands, onRefresh, addToast }) {
         <div><span className="admin-hint admin-hint--new">✨ Nouveaux</span> Max <strong>{NEW_MAX}</strong> produits dans "NOUVEAUX PRODUITS".</div>
       </div>
 
+      {/* Quick filter chips — especially handy on mobile */}
+      <div className="admin-quick-filters" aria-label="Filtres rapides">
+        <button
+          type="button"
+          className={`admin-filter-chip${filterCat === 'all' ? ' active' : ''}`}
+          onClick={() => setFilterCat('all')}
+        >
+          Tous ({products.length})
+        </button>
+        <button
+          type="button"
+          className={`admin-filter-chip admin-filter-chip--catalog${filterCat === 'catalog' ? ' active' : ''}`}
+          onClick={() => setFilterCat(filterCat === 'catalog' ? 'all' : 'catalog')}
+        >
+          🏠 Catalogue accueil ({catalogCount})
+        </button>
+        <button
+          type="button"
+          className={`admin-filter-chip admin-filter-chip--new${filterCat === 'new' ? ' active' : ''}`}
+          onClick={() => setFilterCat(filterCat === 'new' ? 'all' : 'new')}
+        >
+          ✨ Nouveaux produits ({newCount})
+        </button>
+        <button
+          type="button"
+          className={`admin-filter-chip admin-filter-chip--home${filterCat === 'home' ? ' active' : ''}`}
+          onClick={() => setFilterCat(filterCat === 'home' ? 'all' : 'home')}
+        >
+          🌟 Accueil (Catalogue & Nouveaux) ({homeCount})
+        </button>
+      </div>
+
       <div className="admin-filters">
         <input className="admin-input admin-filters__search" type="text" placeholder="Rechercher..." value={search} onChange={e => setSearch(e.target.value)} />
         <select className="admin-input admin-filters__cat" value={filterCat} onChange={e => setFilterCat(e.target.value)}>
-          <option value="all">Toutes catégories</option>
-          {categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+          <option value="all">Toutes catégories ({products.length})</option>
+          <optgroup label="Visibilité Accueil">
+            <option value="home">🌟 Accueil (Catalogue & Nouveaux) ({homeCount})</option>
+            <option value="catalog">🏠 Catalogue accueil ({catalogCount})</option>
+            <option value="new">✨ Nouveaux produits ({newCount})</option>
+          </optgroup>
+          <optgroup label="Catégories">
+            {categories.map(c => {
+              const count = products.filter(p => p.category === c.id).length
+              return <option key={c.id} value={c.id}>{c.name} ({count})</option>
+            })}
+          </optgroup>
         </select>
+        {filterCat !== 'all' && (
+          <button type="button" className="admin-btn admin-btn--sm" onClick={() => setFilterCat('all')}>
+            ✕ Réinitialiser ({filtered.length})
+          </button>
+        )}
       </div>
 
       {filtered.length === 0 ? (

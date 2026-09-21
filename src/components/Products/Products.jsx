@@ -51,12 +51,15 @@ export default function Products() {
     toolbar.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 
+  const SPECIAL_CATEGORIES = ['home', 'catalog', 'new']
+
   useEffect(() => {
     const params = new URLSearchParams(location.search)
     const categoryParam = params.get('category') || params.get('categories')?.split(',')[0]?.trim()
     if (!categoryParam) return
-    if (!categories.some((cat) => cat.id === categoryParam)) return
-    setActiveCategory(categoryParam)
+    if (SPECIAL_CATEGORIES.includes(categoryParam) || categories.some((cat) => cat.id === categoryParam)) {
+      setActiveCategory(categoryParam)
+    }
   }, [location.search, categories])
 
   useEffect(() => {
@@ -87,7 +90,15 @@ export default function Products() {
 
   const filtered = useMemo(() => {
     let list = [...allProducts]
-    if (activeCategory !== 'all') list = list.filter(p => p.category === activeCategory)
+    if (activeCategory === 'home') {
+      list = list.filter(p => p.showInCatalog || p.showInNew || p.badge === 'NOUVEAU')
+    } else if (activeCategory === 'catalog') {
+      list = list.filter(p => p.showInCatalog)
+    } else if (activeCategory === 'new') {
+      list = list.filter(p => p.showInNew || p.badge === 'NOUVEAU')
+    } else if (activeCategory !== 'all') {
+      list = list.filter(p => p.category === activeCategory)
+    }
     if (selectedBrands.length)    list = list.filter(p => selectedBrands.includes(p.brand))
     if (inStockOnly)              list = list.filter(p => p.inStock)
     list = list.filter(p => p.price >= priceRange[0] && p.price <= priceRange[1])
@@ -338,6 +349,24 @@ function SidebarContent({
             <button className={`sidebar-list-item ${activeCategory === 'all' ? 'active' : ''}`} onClick={() => setActiveCategory('all')}>
               <span>{t('shop.allProducts')}</span>
               <span className="sidebar-check">{activeCategory === 'all' && '✓'}</span>
+            </button>
+          </li>
+          <li>
+            <button className={`sidebar-list-item ${activeCategory === 'home' ? 'active' : ''}`} onClick={() => setActiveCategory('home')}>
+              <span>🌟 {t('categories.home_all', 'Accueil (Catalogue & Nouveautés)')}</span>
+              <span className="sidebar-check">{activeCategory === 'home' && '✓'}</span>
+            </button>
+          </li>
+          <li>
+            <button className={`sidebar-list-item ${activeCategory === 'catalog' ? 'active' : ''}`} onClick={() => setActiveCategory('catalog')}>
+              <span>🏠 {t('categories.catalog', 'Catalogue Accueil')}</span>
+              <span className="sidebar-check">{activeCategory === 'catalog' && '✓'}</span>
+            </button>
+          </li>
+          <li>
+            <button className={`sidebar-list-item ${activeCategory === 'new' ? 'active' : ''}`} onClick={() => setActiveCategory('new')}>
+              <span>✨ {t('categories.new_products', 'Nouveaux Produits')}</span>
+              <span className="sidebar-check">{activeCategory === 'new' && '✓'}</span>
             </button>
           </li>
           {categories.map(cat => (

@@ -358,6 +358,9 @@
     }
   },
   "categories": {
+    "home_all": "Home Selection (Catalog & New)",
+    "catalog": "Home Catalog",
+    "new_products": "New Arrivals",
     "protein": "Protein",
     "protein_desc": "High-quality proteins for recovery and muscle growth",
     "creatine": "Creatine",

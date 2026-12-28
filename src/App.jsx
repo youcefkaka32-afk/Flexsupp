@@ -13,7 +13,7 @@ import CustomCursor    from './components/CustomCursor/CustomCursor'
 import AnnouncementBar from './components/AnnouncementBar/AnnouncementBar'
 import ScrollToTop     from './components/ui/ScrollToTop'
 import LoaderReveal    from './components/Loader/LoaderReveal'
-import { slides } from './data/siteData'
+import { shoeMarkup } from './data/siteData'
 
 // Video loader available but not used
 // import LoaderRevealVideo from './components/Loader/LoaderRevealVideo'
@@ -128,20 +128,13 @@ export default function App() {
     }
   }, [revealComplete, isAdmin])
 
-  // Preload hero slide images to avoid background image load during navigation
+  // Preload the first hero product image only (avoid broken /undefined requests)
   useEffect(() => {
     if (typeof window === 'undefined') return
-    try {
-      slides.forEach(s => {
-        const img = new Image()
-        img.src = s.image
-        if (s.imageMobile) {
-          const img2 = new Image()
-          img2.src = s.imageMobile
-        }
-      })
-    } catch (e) {
-      // ignore
+    const firstHeroSrc = shoeMarkup?.superfly?.src
+    if (firstHeroSrc) {
+      const img = new Image()
+      img.src = firstHeroSrc
     }
   }, [])
 

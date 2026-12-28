@@ -492,7 +492,7 @@ function PremiumProductCard({ product, openCheckoutWith }) {
     }
     const itemId = `${product.id}-${selectedFlavor.name}-${selectedSize}`
     openCheckoutWith({
-      id: itemId, name: product.name, brand: product.brand,
+      id: itemId, productId: product.id, name: product.name, brand: product.brand,
       price: product.price, currency: product.currency,
       image: product.image, flavor: selectedFlavor.name, size: selectedSize,
       quantity,

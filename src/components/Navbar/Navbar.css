@@ -26,6 +26,20 @@
   box-shadow: 0 2px 16px rgba(0, 0, 0, 0.06);
 }
 
+/* Lighter blur on mobile to avoid scroll frame drops */
+@media (max-width: 768px) {
+  .global-navbar {
+    background: rgba(15, 15, 15, 0.85);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+  }
+  .global-navbar.light-page {
+    background: rgba(255, 255, 255, 0.96);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+  }
+}
+
 .global-navbar.light-page .nav-link {
   color: rgba(0, 0, 0, 0.65);
 }

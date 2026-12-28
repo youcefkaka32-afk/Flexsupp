@@ -6,9 +6,10 @@ import { ChargilyClient } from '@chargily/chargily-pay'
 import { createClient } from '@supabase/supabase-js'
 
 const ALLOWED_ORIGINS = [
+  'https://www.flexsupp.com',
+  'https://flexsupp.com',
   'https://flexsupps.dz',
   'https://www.flexsupps.dz',
-  // add your Vercel preview domain if needed, e.g. 'https://flex-supps.vercel.app'
 ]
 
 function corsHeaders(origin) {
@@ -66,11 +67,51 @@ export default async function handler(req, res) {
     return res.status(404).json({ error: 'Order not found' })
   }
 
-  // Recalculate total server-side to prevent client tampering
-  const serverTotal = order.items.reduce(
-    (sum, item) => sum + (item.price * item.quantity),
-    0
-  )
+  // Reject already-paid or cancelled orders
+  if (order.status === 'paid' || order.status === 'cancelled') {
+    return res.status(409).json({ error: 'Order is no longer payable' })
+  }
+
+  if (!Array.isArray(order.items) || order.items.length === 0) {
+    return res.status(400).json({ error: 'Order has no items' })
+  }
+
+  // Fetch authoritative product prices from Supabase (never trust client-submitted prices)
+  const { data: catalogProducts, error: prodError } = await supabase
+    .from('products')
+    .select('id, name, price')
+
+  if (prodError || !catalogProducts) {
+    console.error('[chargily/checkout] Failed to fetch catalog prices:', prodError)
+    return res.status(500).json({ error: 'Unable to verify product prices' })
+  }
+
+  const byId = new Map(catalogProducts.map((p) => [p.id, p]))
+  const byName = new Map(catalogProducts.map((p) => [p.name, p]))
+  // Sort IDs longest-first so composite variant IDs (`${product.id}-${flavor}-${size}`) match accurately
+  const sortedByIdLength = [...catalogProducts].sort((a, b) => b.id.length - a.id.length)
+
+  let serverTotal = 0
+  for (const item of order.items) {
+    const qty = Number(item?.quantity)
+    if (!Number.isInteger(qty) || qty < 1 || qty > 99) {
+      return res.status(400).json({ error: 'Invalid item quantity' })
+    }
+
+    const rawId = typeof item?.productId === 'string' ? item.productId : (typeof item?.id === 'string' ? item.id : '')
+    const matched =
+      byId.get(rawId) ||
+      byId.get(item?.id) ||
+      sortedByIdLength.find((p) => typeof item?.id === 'string' && item.id.startsWith(`${p.id}-`)) ||
+      byName.get(item?.name)
+
+    if (!matched || typeof matched.price !== 'number' || matched.price <= 0) {
+      console.error('[chargily/checkout] Unmatched or invalid product in order:', item?.id, item?.name)
+      return res.status(400).json({ error: 'Invalid product in order' })
+    }
+
+    serverTotal += matched.price * qty
+  }
 
   if (serverTotal <= 0) {
     return res.status(400).json({ error: 'Invalid order total' })
@@ -82,7 +123,7 @@ export default async function handler(req, res) {
     mode: 'live',
   })
 
-  const siteUrl = process.env.SITE_URL || 'https://flexsupps.dz'
+  const siteUrl = process.env.SITE_URL || 'https://www.flexsupp.com'
 
   try {
     const checkout = await client.createCheckout({
@@ -98,10 +139,11 @@ export default async function handler(req, res) {
       },
     })
 
-    // Store the Chargily checkout ID back into the order
+    // Store the Chargily checkout ID and verified server total back into the order
     await supabase
       .from('orders')
       .update({
+        total_price: serverTotal,
         chargily_checkout_id: checkout.id,
         status: 'payment_pending',
       })

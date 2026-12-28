@@ -41,7 +41,7 @@ export default function ProductPage() {
     if (!product) return
     const variantId = `${product.id}-${selectedFlavor.name}-${selectedSize}`
     openCheckoutWith({
-      id: variantId, name: product.name, brand: product.brand,
+      id: variantId, productId: product.id, name: product.name, brand: product.brand,
       price: product.price, currency: product.currency,
       image: mainImage || product.image, flavor: selectedFlavor.name, size: selectedSize,
     })

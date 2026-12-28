@@ -184,6 +184,16 @@ export default function CheckoutModal() {
   function handleFileSelect(e) {
     const file = e.target.files?.[0]
     if (!file) return
+    const allowedTypes = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp']
+    const maxBytes = 5 * 1024 * 1024 // 5 MB
+    if (!allowedTypes.includes(file.type)) {
+      setErrors(p => ({ ...p, receipt: 'Format invalide. Utilisez PNG, JPG ou WEBP.' }))
+      return
+    }
+    if (file.size > maxBytes) {
+      setErrors(p => ({ ...p, receipt: 'Image trop lourde (max 5 Mo).' }))
+      return
+    }
     setReceiptFile(file)
     setReceiptPreview(URL.createObjectURL(file))
     setErrors(p => ({ ...p, receipt: '' }))
@@ -191,7 +201,8 @@ export default function CheckoutModal() {
 
   async function uploadReceiptToSupabase(file) {
     try {
-      const ext = file.name.split('.').pop()
+      const extMap = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/jpg': 'jpg', 'image/webp': 'webp' }
+      const ext = extMap[file.type] || 'jpg'
       const fileName = `receipts/${Date.now()}_${Math.random().toString(36).slice(2)}.${ext}`
       const { error } = await supabase.storage.from('receipts').upload(fileName, file)
       if (error) {
@@ -251,7 +262,7 @@ export default function CheckoutModal() {
       wilaya,
       commune,
       items: orderItems.map(i => ({
-        id: i.id, name: i.name, brand: i.brand,
+        id: i.id, productId: i.productId || i.id, name: i.name, brand: i.brand,
         price: i.price, quantity: i.quantity, currency: i.currency,
       })),
       total_price: orderTotal,

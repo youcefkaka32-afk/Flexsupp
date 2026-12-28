@@ -227,6 +227,7 @@ export default function HeroWithProducts() {
     inactiveBackground: null,
     autoplay: null,
     paused: false,
+    isHeroVisible: true,
     transitioning: false,
     lastNoiseTime: 0,
     glitchPower: 0,
@@ -933,6 +934,17 @@ export default function HeroWithProducts() {
     const isMobileDevice = () => window.innerWidth <= 768 || window.matchMedia('(hover: none) and (pointer: coarse)').matches
     const isMobile = isMobileDevice()
 
+    let visibilityObserver = null
+    if (typeof IntersectionObserver !== 'undefined' && heroRef.current) {
+      visibilityObserver = new IntersectionObserver(
+        ([entry]) => {
+          s.isHeroVisible = entry.isIntersecting
+        },
+        { threshold: 0.01 }
+      )
+      visibilityObserver.observe(heroRef.current)
+    }
+
     let rafGrain
     if (!isMobile && grainRef.current) {
       const grain = grainRef.current
@@ -947,7 +959,7 @@ export default function HeroWithProducts() {
       const data = imgData.data
 
       function drawGrain(ts) {
-        if (ts - s.lastNoiseTime < 40 && s.glitchPower < 0.5) {
+        if (!s.isHeroVisible || (ts - s.lastNoiseTime < 40 && s.glitchPower < 0.5)) {
           rafGrain = requestAnimationFrame(drawGrain)
           return
         }
@@ -1035,6 +1047,7 @@ export default function HeroWithProducts() {
           function animateGL() {
             if (cancelled) return
             rafGL = requestAnimationFrame(animateGL)
+            if (!s.isHeroVisible) return
             mat.uniforms.uTime.value = clock.getElapsedTime()
             renderer.render(scene, camera)
           }
@@ -1057,6 +1070,7 @@ export default function HeroWithProducts() {
 
     return () => {
       cancelled = true
+      if (visibilityObserver) visibilityObserver.disconnect()
       cancelAnimationFrame(rafGrain)
       cancelAnimationFrame(rafGL)
       if (onResize) window.removeEventListener('resize', onResize)
@@ -1077,10 +1091,12 @@ export default function HeroWithProducts() {
     }
 
     function animateCursor() {
-      cursorPos.x += (cursorTarget.x - cursorPos.x) * 0.15
-      cursorPos.y += (cursorTarget.y - cursorPos.y) * 0.15
-      if (cursorRef.current && !isTouchDevice()) {
-        cursorRef.current.style.transform = `translate(${cursorPos.x}px,${cursorPos.y}px) translate(-50%,-50%)`
+      if (s.isHeroVisible) {
+        cursorPos.x += (cursorTarget.x - cursorPos.x) * 0.15
+        cursorPos.y += (cursorTarget.y - cursorPos.y) * 0.15
+        if (cursorRef.current && !isTouchDevice()) {
+          cursorRef.current.style.transform = `translate(${cursorPos.x}px,${cursorPos.y}px) translate(-50%,-50%)`
+        }
       }
       rafCursor = requestAnimationFrame(animateCursor)
     }

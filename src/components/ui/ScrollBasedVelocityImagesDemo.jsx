@@ -55,11 +55,21 @@ function MarqueeRow({ logos, reverse = false, speed = 30 }) {
       startLoop()
     })
 
+    let isVisible = true
+    let observer = null
+    if (typeof IntersectionObserver !== 'undefined') {
+      observer = new IntersectionObserver(
+        ([entry]) => { isVisible = entry.isIntersecting },
+        { rootMargin: '100px' }
+      )
+      observer.observe(track)
+    }
+
     let lastTime = null
     const SPEED_PX_PER_S = singleWidthRef.current / speed || 200
 
     function step(ts) {
-      if (!pausedRef.current && !draggingRef.current) {
+      if (isVisible && !pausedRef.current && !draggingRef.current) {
         const delta = lastTime ? (ts - lastTime) / 1000 : 0
         lastTime = ts
 
@@ -72,12 +82,15 @@ function MarqueeRow({ logos, reverse = false, speed = 30 }) {
         } else if (reverse && posRef.current >= 0) {
           posRef.current -= singleWidthRef.current
         }
+
+        if (track) {
+          track.style.transform = `translate3d(${posRef.current}px, 0, 0)`
+        }
       } else {
         lastTime = ts  // reset so we don't jump on resume
-      }
-
-      if (track) {
-        track.style.transform = `translateX(${posRef.current}px)`
+        if (draggingRef.current && track) {
+          track.style.transform = `translate3d(${posRef.current}px, 0, 0)`
+        }
       }
 
       animRef.current = requestAnimationFrame(step)
@@ -88,6 +101,7 @@ function MarqueeRow({ logos, reverse = false, speed = 30 }) {
     }
 
     return () => {
+      if (observer) observer.disconnect()
       if (animRef.current) cancelAnimationFrame(animRef.current)
     }
   }, [logos.length, reverse, speed])

@@ -176,12 +176,75 @@
 
 @media (max-width: 1024px) {
   .new-products-grid {
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
-@media (max-width: 600px) {
+@media (max-width: 768px) {
   .new-products-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.65rem;
+  }
+
+  .new-products-grid > * {
+    min-width: 0;
+  }
+
+  .new-card {
+    min-width: 0;
+    height: auto;
+  }
+
+  .new-card__img-wrap {
+    height: auto;
+    aspect-ratio: 1 / 1;
+    padding: 0.5rem;
+  }
+
+  .new-card__body {
+    padding: 0.65rem;
+    min-width: 0;
+  }
+
+  .new-card__brand {
+    font-size: 10px;
+    margin-bottom: 2px;
+  }
+
+  .new-card__name {
+    font-size: 0.82rem;
+    line-height: 1.25;
+    margin-bottom: 0.4rem;
+    overflow-wrap: anywhere;
+  }
+
+  .new-card__stars {
+    margin-bottom: 0.45rem;
+  }
+
+  .new-card__price {
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.35rem;
+  }
+
+  .new-card__price .price-old {
+    font-size: 11px;
+    white-space: nowrap;
+  }
+
+  .new-card__price .price-current {
+    font-size: 14px;
+    white-space: nowrap;
+  }
+
+  .new-card__quickadd {
+    padding: 10px 8px;
+    min-height: 40px;
+    font-size: 12px;
+  }
+
+  .new-card--skeleton {
+    min-height: 260px;
   }
 }

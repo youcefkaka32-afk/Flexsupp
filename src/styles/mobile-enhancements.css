@@ -53,9 +53,9 @@
   .catalog-card__quickadd,
   .new-card__quickadd,
   .quick-add-btn-slide {
-    min-height: 48px;
-    padding: 12px 24px;
-    font-size: 0.9rem;
+    min-height: 40px;
+    padding: 10px 8px;
+    font-size: 0.8rem;
   }
 }
 
@@ -161,17 +161,17 @@
 /* ── Product Grid Improvements ─────────────────────────── */
 @media (max-width: 768px) {
   
-  /* Ensure product images are tappable */
+  /* Let cards size naturally to their content */
   .catalog-card,
   .product-card,
   .featured-product-card {
-    min-height: 280px;
+    min-height: 0;
   }
 
   /* Improve product card spacing */
   .catalog-grid,
   .product-grid {
-    gap: 1.25rem;
+    gap: 0.65rem;
   }
 
   /* Make product titles more readable */

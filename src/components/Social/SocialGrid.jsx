@@ -11,14 +11,25 @@ export default function SocialGrid() {
   useScrollReveal({ selector: '.social-embed-wrapper', from: 'fadeUp', delay: 0.15, duration: 0.9 }, sectionRef)
 
   useEffect(() => {
-    // Elfsight Instagram Feed script
-    const src = 'https://elfsightcdn.com/platform.js'
-    if (!document.querySelector(`script[src="${src}"]`)) {
-      const s = document.createElement('script')
-      s.src = src
-      s.async = true
-      document.body.appendChild(s)
+    // Official Instagram native profile embed (no API key, login, or view limits)
+    const src = 'https://www.instagram.com/embed.js'
+    const processEmbeds = () => {
+      if (window.instgrm?.Embeds?.process) {
+        window.instgrm.Embeds.process()
+      }
     }
+
+    const existing = document.querySelector(`script[src="${src}"]`)
+    if (existing) {
+      processEmbeds()
+      return
+    }
+
+    const s = document.createElement('script')
+    s.src = src
+    s.async = true
+    s.onload = processEmbeds
+    document.body.appendChild(s)
   }, [])
 
   return (
@@ -48,9 +59,9 @@ export default function SocialGrid() {
             </div>
 
             <div className="social-stats font-display">
-              <div className="stat"><strong>500+</strong><span>{t('social.posts')}</span></div>
-              <div className="stat"><strong>5K+</strong><span>{t('social.followers')}</span></div>
-              <div className="stat"><strong>200</strong><span>{t('social.following')}</span></div>
+              <div className="stat"><strong>142</strong><span>{t('social.posts')}</span></div>
+              <div className="stat"><strong>30.7K</strong><span>{t('social.followers')}</span></div>
+              <div className="stat"><strong>21</strong><span>{t('social.following')}</span></div>
             </div>
 
             <p className="social-header__bio">{t('social.bio')}</p>
@@ -60,7 +71,7 @@ export default function SocialGrid() {
           <div className="social-header__cta">
             <span className="social-header__cta-label">Our Community</span>
             <div className="social-header__cta-score">
-              <strong>5K+</strong>
+              <strong>30.7K</strong>
               <span>Followers</span>
             </div>
             <a
@@ -86,7 +97,23 @@ export default function SocialGrid() {
             <path d="M88 20 C82 40 90 55 84 75 C78 95 68 88 70 110 C72 132 84 128 80 150 C76 172 64 165 65 188 C66 211 78 207 75 230 C72 253 60 246 60 269 C60 292 72 289 70 312 C68 335 56 328 56 351 C56 374 68 371 67 394 C66 417 54 410 54 433 C54 456 65 454 65 477 C65 500 54 497 54 520 C54 543 65 542 65 564 C65 580 56 585 58 600" stroke="currentColor" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round"/>
           </svg>
 
-          <div class="elfsight-app-c549f21c-c19e-4809-8bee-b5f22813e1bd" data-elfsight-app-lazy></div>
+          <div className="social-ig-embed">
+            <blockquote
+              className="instagram-media"
+              data-instgrm-permalink="https://www.instagram.com/flex_supps_/?utm_source=ig_embed&utm_campaign=loading"
+              data-instgrm-version="14"
+            >
+              <a
+                href="https://www.instagram.com/flex_supps_/?utm_source=ig_embed&utm_campaign=loading"
+                target="_blank"
+                rel="noreferrer"
+                className="social-ig-fallback"
+              >
+                <strong>@flex_supps_</strong>
+                <span>{t('social.follow')}</span>
+              </a>
+            </blockquote>
+          </div>
 
           {/* Right hand-drawn strokes */}
           <svg className="social-sketch social-sketch--right" viewBox="0 0 100 600" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" preserveAspectRatio="none">

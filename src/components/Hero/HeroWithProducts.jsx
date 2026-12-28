@@ -1200,15 +1200,9 @@ export default function HeroWithProducts() {
 
   const handleHeroClick = (event) => {
     if (event.target.closest('a, button, input, textarea, select')) return
-    const currentSlide = state.current.currentIndex
-    if (currentSlide === 0) {
-      navigate('/shop?category=protein')
-    } else if (currentSlide === 1) {
-      navigate('/shop?category=bcaa')
-    } else if (currentSlide === 2) {
-      navigate('/shop?category=protein')
-    } else if (currentSlide === 3) {
-      navigate('/shop?category=creatine')
+    const targetHref = slides[state.current.currentIndex]?.ctaHref
+    if (targetHref) {
+      navigate(targetHref)
     }
   }
 

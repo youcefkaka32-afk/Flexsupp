@@ -44,7 +44,7 @@ export const slides = [
     kicker: 'ELEVATE YOUR HEALTH',
     subtitle: 'Complete Multivitamin Complex',
     cta: 'SHOP NOW',
-    ctaHref: '/shop?category=bcaa',
+    ctaHref: '/shop?category=multivitamins',
     ctaProminent: false,
     goal: 'energy',
     // Vitamins → cyan/light blue dominant left, orange right, white
@@ -65,7 +65,7 @@ export const slides = [
     kicker: 'BULK UP FASTER',
     subtitle: 'High-Calorie Mass Formula',
     cta: 'SHOP NOW',
-    ctaHref: '/shop?category=protein',
+    ctaHref: '/shop?category=Mass%20Gainer',
     ctaProminent: false,
     goal: 'bulk',
     // Mass Gainer → very large purple bloom on left, then blue, white

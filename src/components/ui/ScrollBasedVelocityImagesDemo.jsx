@@ -2,17 +2,17 @@ import React, { useRef, useEffect, useState } from 'react'
 import { useStoreData } from '../../hooks/useStoreData'
 import './BrandsMarquee.css'
 
-const MARQUEE_BRAND_NAMES = [
-  'Optimum Nutrition',
-  'MyProtein',
-  'Scitec Nutrition',
-  'BioTechUSA',
-  'BSN',
-  'MuscleTech',
-  'Cellucor',
-  'Dymatize',
-  'REDCON1',
-  'Mutant',
+const MARQUEE_BRANDS = [
+  { name: 'Optimum Nutrition', fallbackLogo: '/images/optimum-nutrition.png' },
+  { name: 'MyProtein',         fallbackLogo: '/images/myprotein.png' },
+  { name: 'Scitec Nutrition',  fallbackLogo: '/images/scitec-nutrition.png' },
+  { name: 'BioTechUSA',        fallbackLogo: '/images/biotechusa.png' },
+  { name: 'BSN',               fallbackLogo: '/images/bsn.png' },
+  { name: 'MuscleTech',        fallbackLogo: '/images/muscletech.png' },
+  { name: 'Cellucor',          fallbackLogo: '/images/cellucor.png' },
+  { name: 'Dymatize',          fallbackLogo: '/images/dymatize.png' },
+  { name: 'REDCON1',           fallbackLogo: '/images/redcon1.png' },
+  { name: 'Mutant',            fallbackLogo: '/images/mutant.png' },
 ]
 
 // Brands that need a larger logo display
@@ -166,11 +166,20 @@ function MarqueeRow({ logos, reverse = false, speed = 30 }) {
 export default function ScrollBasedVelocityImagesDemo() {
   const { data } = useStoreData()
 
-  const logos = MARQUEE_BRAND_NAMES
-    .map((name) => data?.brands?.find((b) => b.name.toLowerCase() === name.toLowerCase())?.logo)
-    .filter(Boolean)
+  const coreLogos = MARQUEE_BRANDS.map(({ name, fallbackLogo }) => {
+    const dbLogo = data?.brands?.find((b) => b.name.toLowerCase() === name.toLowerCase())?.logo
+    return dbLogo || fallbackLogo
+  })
 
-  if (!logos || logos.length === 0) return null
+  // Also include any extra brands that have a logo uploaded in Supabase Admin (e.g. Bpi)
+  const coreNames = new Set(MARQUEE_BRANDS.map((b) => b.name.toLowerCase()))
+  const extraLogos = (data?.brands ?? [])
+    .filter((b) => b.logo && !coreNames.has(b.name.toLowerCase()))
+    .map((b) => b.logo)
+
+  const logos = [...coreLogos, ...extraLogos].filter(Boolean)
+
+  if (logos.length === 0) return null
 
   return (
     <div className="bm-desktop-wrapper">

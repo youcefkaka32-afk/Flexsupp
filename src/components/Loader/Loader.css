@@ -1,9 +1,8 @@
 /* ─────────────────────────────────────────────────────────
    Page Loader — Premium Awwward-Winning Preloader
    Brand Red: #E31B23 — hardcoded, never var(--red)
+   (IBM Plex Mono is already loaded in index.html)
    ───────────────────────────────────────────────────────── */
-
-@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;700&display=swap');
 
 /* ── Wrapper ──────────────────────────────────────────── */
 .page-loader {
@@ -125,9 +124,8 @@
   height: 340px;
   user-select: none;
   flex-shrink: 0;
-  /* Smooth CSS glow instead of relying on image glow */
-  filter: drop-shadow(0 0 60px rgba(227, 27, 35, 0.7))
-          drop-shadow(0 0 100px rgba(227, 27, 35, 0.4));
+  /* GPU-friendly single glow (replaces heavy 100px double-radius blur) */
+  filter: drop-shadow(0 0 28px rgba(227, 27, 35, 0.55));
 }
 
 /* Ghost outline — always visible */
@@ -140,14 +138,11 @@
   opacity: 0.08;
 }
 
-/* Clip container — height animates 0 → 100% via inline style */
+/* GPU-composited clip-path fill (zero layout/reflow during 0 -> 100% animation) */
 .logo-fill {
   position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  overflow: hidden;
-  /* height set inline in JSX */
+  inset: 0;
+  will-change: clip-path;
 }
 
 /* Full-colour logo anchored to the bottom of the clip */

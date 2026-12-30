@@ -15,26 +15,30 @@ const BRAND_PHRASES = [
 ]
 
 /**
- * LoaderReveal - Full loader with progress counter + curtain reveal
+ * LoaderReveal - Zero-jank preloader: drives 0->100% progress via refs + GPU clip-path
+ * (0 React re-renders during the progress sweep) before lifting the 4 curtains.
  */
 export default function LoaderReveal({ isFirstLoad, onComplete }) {
-  const [progress, setProgress] = useState(0)
-  const [animatedProgress, setAnimatedProgress] = useState(0)
   const [startCurtainLift, setStartCurtainLift] = useState(false)
   const [isComplete, setIsComplete] = useState(false)
-  const [lottieSrc, setLottieSrc] = useState('/lightning.lottie')
-  
-  const done = useRef(false)
-  const finishTriggered = useRef(false)
 
-  // Mouse Glow Position Tracking
+  const logoFillRef = useRef(null)
+  const percentRef = useRef(null)
+  const phraseRef = useRef(null)
+  const done = useRef(false)
+
+  const isMobile = typeof window !== 'undefined' && (
+    window.innerWidth <= 768 || window.matchMedia('(hover: none) and (pointer: coarse)').matches
+  )
+
+  // Mouse Glow Position Tracking (desktop only)
   const mouseX = useMotionValue(0)
   const mouseY = useMotionValue(0)
   const springX = useSpring(mouseX, { damping: 45, stiffness: 250 })
   const springY = useSpring(mouseY, { damping: 45, stiffness: 250 })
 
   useEffect(() => {
-    if (typeof window === 'undefined') return
+    if (typeof window === 'undefined' || isMobile || !isFirstLoad) return
     mouseX.set(window.innerWidth / 2)
     mouseY.set(window.innerHeight / 2)
 
@@ -42,95 +46,66 @@ export default function LoaderReveal({ isFirstLoad, onComplete }) {
       mouseX.set(e.clientX)
       mouseY.set(e.clientY)
     }
-    window.addEventListener('mousemove', handleMouseMove)
+    window.addEventListener('mousemove', handleMouseMove, { passive: true })
     return () => window.removeEventListener('mousemove', handleMouseMove)
-  }, [mouseX, mouseY])
+  }, [mouseX, mouseY, isMobile, isFirstLoad])
 
-  // Load dotlottie via fetch to ensure our global fetch wrapper is used and
-  // to provide a blob URL fallback (avoids potential cross-origin preflight
-  // issues when third-party loaders attempt to set custom headers).
-  useEffect(() => {
-    if (typeof window === 'undefined') return
-    let cancelled = false
-    ;(async () => {
-      try {
-        const res = await fetch('/lightning.lottie')
-        if (!res.ok) return
-        const blob = await res.blob()
-        const url = URL.createObjectURL(blob)
-        if (!cancelled) setLottieSrc(url)
-      } catch (e) {
-        // keep default src; fetching may be blocked in some environments
-        console.warn('[LoaderReveal] could not fetch lottie blob', e)
-      }
-    })()
-    return () => {
-      cancelled = true
-      try { if (lottieSrc && lottieSrc.startsWith('blob:')) URL.revokeObjectURL(lottieSrc) } catch (e) {}
-    }
-  }, [])
-
-  // Smooth progress animation
-  useEffect(() => {
-    if (!isFirstLoad) return
-
-    let rAF
-    const animate = () => {
-      setAnimatedProgress((prev) => {
-        const diff = progress - prev
-        const absDiff = Math.abs(diff)
-        const factor = 0.22
-        if (absDiff < 0.6) {
-          if (progress === 100 && !finishTriggered.current) {
-            finishTriggered.current = true
-            console.log('[LoaderReveal] 🎬 100% reached - starting curtain lift in 0.4s')
-            // Wait a beat at 100%, then lift curtains
-            setTimeout(() => {
-              console.log('[LoaderReveal] 🎬 Lifting curtains')
-              setStartCurtainLift(true)
-            }, 400)
-          }
-          return progress
-        }
-        return prev + diff * factor
-      })
-      rAF = requestAnimationFrame(animate)
-    }
-    rAF = requestAnimationFrame(animate)
-    return () => {
-      cancelAnimationFrame(rAF)
-      finishTriggered.current = false
-    }
-  }, [progress, isFirstLoad])
-
-  // Progress driver
+  // Single-loop ref-driven progress driver (0 React re-renders during 0 -> 100%)
   useEffect(() => {
     if (done.current) return
     done.current = true
 
     if (!isFirstLoad) {
-      // Repeat visit - quick flash
-      console.log('[LoaderReveal] Repeat visit - quick exit')
-      setTimeout(() => {
+      const t = window.setTimeout(() => {
         setIsComplete(true)
         onComplete?.()
-      }, 350)
-      return
+      }, 280)
+      return () => {
+        window.clearTimeout(t)
+        done.current = false
+      }
     }
 
-    // First load - drive progress 0→100
-    console.log('[LoaderReveal] First load - starting progress')
-    let raf
-    const DURATION = 1300
+    let raf = 0
+    let liftTimer = null
+    const DURATION = 1200
     const start = performance.now()
+    let lastShownPct = -1
+    let lastPhraseIdx = -1
 
     const step = (ts) => {
       const elapsed = Math.max(0, ts - start)
-      const pct = Math.min(100, Math.floor((elapsed / DURATION) * 100))
-      setProgress((prev) => Math.max(prev, pct))
+      const raw = Math.min(1, elapsed / DURATION)
+      // Smooth cubic ease-out for silky counter progression
+      const eased = 1 - Math.pow(1 - raw, 2.2)
+      const pct = eased * 100
 
-      if (elapsed >= DURATION) {
-        setProgress(100)
+      if (logoFillRef.current) {
+        logoFillRef.current.style.clipPath = `inset(${100 - pct}% 0 0 0)`
+      }
+
+      const rounded = Math.round(pct)
+      if (rounded !== lastShownPct) {
+        lastShownPct = rounded
+        if (percentRef.current) {
+          percentRef.current.textContent = `${String(rounded).padStart(3, '0')}%`
+        }
+        const phraseIndex = Math.min(
+          Math.floor((pct / 100) * BRAND_PHRASES.length),
+          BRAND_PHRASES.length - 1
+        )
+        if (phraseIndex !== lastPhraseIdx) {
+          lastPhraseIdx = phraseIndex
+          if (phraseRef.current) {
+            phraseRef.current.textContent = BRAND_PHRASES[phraseIndex]
+          }
+        }
+      }
+
+      if (raw >= 1) {
+        liftTimer = window.setTimeout(() => {
+          setStartCurtainLift(true)
+        }, 280)
         return
       }
       raf = requestAnimationFrame(step)
@@ -138,37 +113,28 @@ export default function LoaderReveal({ isFirstLoad, onComplete }) {
 
     raf = requestAnimationFrame(step)
     return () => {
-      if (raf) cancelAnimationFrame(raf)
+      cancelAnimationFrame(raf)
+      if (liftTimer) window.clearTimeout(liftTimer)
       done.current = false
     }
   }, [isFirstLoad, onComplete])
 
   // Complete after curtains lift
   useEffect(() => {
-    if (startCurtainLift) {
-      // Trigger content fade immediately when curtains start
-      console.log('[LoaderReveal] 🎬 Curtains lifting - triggering content reveal')
-      onComplete?.()
-      
-      const timer = setTimeout(() => {
-        console.log('[LoaderReveal] ✅ Curtains fully lifted - marking complete')
-        setIsComplete(true)
-        try {
-          sessionStorage.setItem('loader_shown', 'true')
-        } catch (e) {}
-      }, 1400) // Curtain animation + buffer
+    if (!startCurtainLift) return
+    onComplete?.()
 
-      return () => clearTimeout(timer)
-    }
+    const timer = window.setTimeout(() => {
+      setIsComplete(true)
+      try {
+        sessionStorage.setItem('loader_shown', 'true')
+      } catch (e) {}
+    }, 1300)
+
+    return () => window.clearTimeout(timer)
   }, [startCurtainLift, onComplete])
 
   if (isComplete) return null
-
-  const phraseIndex = Math.min(
-    Math.floor((animatedProgress / 100) * BRAND_PHRASES.length),
-    BRAND_PHRASES.length - 1
-  )
-  const currentPhrase = BRAND_PHRASES[phraseIndex]
 
   return (
     <div className="loader-reveal-wrapper">
@@ -181,9 +147,9 @@ export default function LoaderReveal({ isFirstLoad, onComplete }) {
             initial={{ y: '0%' }}
             animate={startCurtainLift ? { y: '-100%' } : { y: '0%' }}
             transition={{
-              duration: 1.2,
+              duration: 1.05,
               ease: [0.85, 0, 0.15, 1],
-              delay: i === 0 ? 0.05 : i === 1 ? 0.22 : i === 2 ? 0.12 : 0.28
+              delay: i === 0 ? 0.04 : i === 1 ? 0.18 : i === 2 ? 0.10 : 0.24
             }}
             style={{
               position: 'fixed',
@@ -209,71 +175,37 @@ export default function LoaderReveal({ isFirstLoad, onComplete }) {
         </>
       )}
 
-      {/* Mouse glow */}
-      {isFirstLoad && <motion.div className="loader-radial-glow" style={{ left: springX, top: springY, zIndex: 99999 }} />}
+      {/* Mouse glow (desktop only) */}
+      {isFirstLoad && !isMobile && (
+        <motion.div className="loader-radial-glow" style={{ left: springX, top: springY, zIndex: 99999 }} />
+      )}
 
       {/* Scanlines */}
       {isFirstLoad && <div className="loader-scanlines" style={{ zIndex: 99999 }} />}
 
-      {/* Lightning animation - Lottie behind logo */}
-      {isFirstLoad && !startCurtainLift && (
-        <>
-          {/* White flash overlay synchronized with lightning */}
-          <motion.div
+      {/* Lightning animation - desktop only (skips heavy DotLottie WASM init on mobile startup) */}
+      {isFirstLoad && !startCurtainLift && !isMobile && (
+        <div style={{
+          position: 'fixed',
+          inset: 0,
+          zIndex: 99997,
+          pointerEvents: 'none',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}>
+          <DotLottieReact
+            src="/lightning.lottie"
+            loop
+            autoplay
             style={{
-              position: 'fixed',
-              inset: 0,
-              background: 'white',
-              zIndex: 99999,
-              pointerEvents: 'none',
-            }}
-            initial={{ opacity: 0 }}
-            animate={{ 
-              opacity: [
-                0, 0, 0, 0.15, 0, 0,  // First flash
-                0, 0, 0.12, 0, 0,     // Second flash
-                0, 0, 0, 0.18, 0, 0,  // Third flash
-                0, 0, 0.1, 0, 0,      // Fourth flash
-                0, 0, 0, 0.2, 0.15, 0 // Fifth flash (double)
-              ]
-            }}
-            transition={{
-              duration: 7,
-              repeat: Infinity,
-              ease: 'easeOut',
-              times: [
-                0, 0.05, 0.08, 0.09, 0.1, 0.15,
-                0.2, 0.25, 0.26, 0.27, 0.32,
-                0.4, 0.48, 0.52, 0.53, 0.54, 0.6,
-                0.65, 0.7, 0.71, 0.72, 0.78,
-                0.85, 0.88, 0.92, 0.93, 0.94, 1
-              ]
+              width: '100%',
+              height: '100%',
+              maxWidth: '1200px',
+              maxHeight: '1200px',
             }}
           />
-          
-          {/* Lottie lightning animation */}
-          <div style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 99997,
-            pointerEvents: 'none',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}>
-            <DotLottieReact
-              src="/lightning.lottie"
-              loop
-              autoplay
-              style={{
-                width: '100%',
-                height: '100%',
-                maxWidth: '1200px',
-                maxHeight: '1200px',
-              }}
-            />
-          </div>
-        </>
+        </div>
       )}
 
       {/* Loader content */}
@@ -282,7 +214,7 @@ export default function LoaderReveal({ isFirstLoad, onComplete }) {
           <motion.div
             initial={{ opacity: 1, y: 0 }}
             animate={startCurtainLift ? { opacity: 0, y: -30 } : { opacity: 1, y: 0 }}
-            transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
+            transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
             style={{
               position: 'fixed',
               inset: 0,
@@ -297,35 +229,29 @@ export default function LoaderReveal({ isFirstLoad, onComplete }) {
               <div className="loader-corners" />
 
               <div className="page-loader__logo-wrapper">
-                <motion.img 
-                  src="/flexlgo.png" 
-                  className="logo-base" 
+                <img
+                  src="/flexlgo.png"
+                  className="logo-base"
                   alt=""
-                  style={{ 
-                    imageRendering: '-webkit-optimize-contrast',
-                    backfaceVisibility: 'hidden',
-                    transform: 'translateZ(0)'
-                  }}
+                  decoding="async"
                 />
-                <div className="logo-fill" style={{ height: `${animatedProgress}%` }}>
-                  <img 
-                    src="/flexlgo.png" 
-                    className="logo-vivid" 
+                <div
+                  ref={logoFillRef}
+                  className="logo-fill"
+                  style={{ clipPath: 'inset(100% 0 0 0)' }}
+                >
+                  <img
+                    src="/flexlgo.png"
+                    className="logo-vivid"
                     alt="FLEX SUPPS"
-                    style={{ 
-                      imageRendering: '-webkit-optimize-contrast',
-                      backfaceVisibility: 'hidden',
-                      transform: 'translateZ(0)'
-                    }}
+                    decoding="async"
                   />
                 </div>
               </div>
 
               <div className="page-loader__info">
-                <span className="loader-percent font-display">
-                  {Math.round(animatedProgress).toString().padStart(3, '0')}%
-                </span>
-                <span className="loader-phrase">{currentPhrase}</span>
+                <span ref={percentRef} className="loader-percent font-display">000%</span>
+                <span ref={phraseRef} className="loader-phrase">{BRAND_PHRASES[0]}</span>
               </div>
             </div>
           </motion.div>
@@ -338,7 +264,7 @@ export default function LoaderReveal({ isFirstLoad, onComplete }) {
           className="page-loader-flash"
           initial={{ opacity: 1 }}
           animate={{ opacity: 0 }}
-          transition={{ duration: 0.35, ease: 'easeOut' }}
+          transition={{ duration: 0.28, ease: 'easeOut' }}
           style={{
             position: 'fixed',
             inset: 0,

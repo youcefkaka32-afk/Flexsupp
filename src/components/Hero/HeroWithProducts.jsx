@@ -160,13 +160,16 @@ const fragmentShader = `
     return sqrt(max(0.0, (2.0 - t) * t));
   }
 
-  // Exact original Flex Supps radial-gradient renderer
+  // Exact original Flex Supps radial-gradient renderer (with portrait-safe aspect scaling on mobile)
   vec3 getGradient(vec2 uv, vec2 center, vec3 c0, vec3 c1, vec3 c2, vec3 c3, vec4 offsets) {
     vec2 animCenter = center + vec2(
       sin(uTime * 0.22) * 0.03,
       cos(uTime * 0.18) * 0.02
     );
-    vec2 aspectUV = (uv - animCenter) * vec2(uResolution.x / uResolution.y, 1.0);
+    float aspect = uResolution.x / max(1.0, uResolution.y);
+    vec2 aspectUV = aspect < 1.0
+      ? (uv - animCenter) * vec2(1.0, 1.0 / aspect) * 0.72
+      : (uv - animCenter) * vec2(aspect, 1.0);
     float dist = length(aspectUV);
     float scaledDist = dist * 0.75;
 
@@ -210,19 +213,23 @@ const fragmentShader = `
       // Exact AirZone GlitchNoisePass: full strength=1.0 throughout, melts cleanly at 85% -> 100%
       float strength = 1.0;
 
+      // Normalize pixel divisors so mobile (narrow/scaled buffer) never blows up rgbWave/rgbDiff 7x
+      float normW = max(uResolution.x, 1100.0);
+      float normH = max(uResolution.y, 700.0);
+
       vec2 shake = vec2(strength * 8.0 + 0.5) * vec2(
         random(vec2(f)) * 2.0 - 1.0,
         random(vec2(f * 2.0)) * 2.0 - 1.0
-      ) / uResolution.y;
+      ) / normH;
 
-      float y = uv.y * uResolution.y;
+      float y = uv.y * normH;
       float rgbWave = (
         snoise3(vec3(0.0, y * 0.01, f * 400.0)) * (2.0 + strength * 32.0) *
         snoise3(vec3(0.0, y * 0.02, f * 200.0)) * (1.0 + strength * 4.0) +
         step(0.9995, sin(y * 0.005 + f * 1.6)) * 12.0 +
         step(0.9999, sin(y * 0.005 + f * 2.0)) * -18.0
-      ) / uResolution.x;
-      float rgbDiff = (6.0 + sin(f * 500.0 + uv.y * 40.0) * (16.0 * strength + 1.0)) / uResolution.x;
+      ) / normW;
+      float rgbDiff = (6.0 + sin(f * 500.0 + uv.y * 40.0) * (16.0 * strength + 1.0)) / normW;
 
       // Sample 2D curlNoise at offset X for R/G/B so each channel crosses the liquid tear boundaries separately
       vec2 baseUv = vec2(clamp(uv.x + rgbWave, 0.0, 1.0), uv.y) + shake;
@@ -787,9 +794,9 @@ export default function HeroWithProducts() {
       if (cancelled || !isWebGLSupported() || !glCanvasRef.current) return
       try {
         const canvas = glCanvasRef.current
-        // Mobile optimization: render at 0.55x resolution (pixelRatio=1, antialias=false)
-        // stretched smoothly via CSS -> ~30x fewer pixels/frame vs 3x Retina DPR, keeping 60fps silky!
-        const resScale = isMobile ? 0.55 : 1.0
+        // Mobile optimization: render at 0.65x resolution (pixelRatio=1, antialias=false)
+        // stretched smoothly via CSS -> ~20x fewer pixels/frame vs 3x Retina DPR, crisp & silky!
+        const resScale = isMobile ? 0.65 : 1.0
         const getDims = () => ({
           w: Math.max(1, Math.floor(window.innerWidth * resScale)),
           h: Math.max(1, Math.floor(window.innerHeight * resScale)),
@@ -877,18 +884,16 @@ export default function HeroWithProducts() {
       }
     }
 
-    if (isMobile) {
-      // Defer WebGL compilation on mobile until AFTER LoaderReveal finishes smoothly
-      initTimer = window.setTimeout(() => {
-        if (typeof window.requestIdleCallback === 'function') {
-          idleId = window.requestIdleCallback(initWebGL, { timeout: 600 })
-        } else {
-          initWebGL()
-        }
-      }, 1100)
-    } else {
-      initWebGL()
-    }
+    // Defer WebGL shader compile until AFTER PageTransition / LoaderReveal settles
+    // (instant CSS gradient shows immediately so switching to HomePage never freezes!)
+    const deferMs = isMobile ? 1100 : 380
+    initTimer = window.setTimeout(() => {
+      if (typeof window.requestIdleCallback === 'function') {
+        idleId = window.requestIdleCallback(initWebGL, { timeout: 600 })
+      } else {
+        initWebGL()
+      }
+    }, deferMs)
 
     return () => {
       cancelled = true

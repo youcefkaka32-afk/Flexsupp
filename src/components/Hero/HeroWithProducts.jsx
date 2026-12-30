@@ -142,11 +142,11 @@ const fragmentShader = `
     return sqrt(max(0.0, (2.0 - t) * t));
   }
 
-  // Exact original Flex Supps radial-gradient renderer (with portrait-safe aspect scaling on mobile)
+  // Exact original Flex Supps radial-gradient renderer (matching desktop's full multi-color spread on portrait mobile)
   vec3 getGradient(vec2 uv, vec2 center, vec2 animOffset, vec3 c0, vec3 c1, vec3 c2, vec3 c3, vec4 offsets, float aspect) {
     vec2 animCenter = center + animOffset;
     vec2 aspectUV = aspect < 1.0
-      ? (uv - animCenter) * vec2(1.0, 1.0 / aspect) * 0.72
+      ? (uv - animCenter) * vec2(1.52, 1.48)
       : (uv - animCenter) * vec2(aspect, 1.0);
     float scaledDist = length(aspectUV) * 0.75;
 

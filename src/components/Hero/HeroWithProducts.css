@@ -916,6 +916,11 @@
     background: rgba(0, 0, 0, 0.28);
   }
 
+  /* Disable expensive live double drop-shadow filter on moving product PNGs on mobile */
+  .hero-with-products .shoe-svg {
+    filter: none !important;
+  }
+
   /* Disable expensive SVG chromatic glitch filters on mobile during transitions */
   .hero-with-products.is-glitching .shoe-svg {
     filter: drop-shadow(0 15px 12px rgba(0, 0, 0, 0.38)) drop-shadow(0 25px 38px rgba(0, 0, 0, 0.52)) !important;

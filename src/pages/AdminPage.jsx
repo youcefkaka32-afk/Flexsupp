@@ -828,23 +828,100 @@ const FLAVOR_COLORS = {
   'Raisin': '#7d3d7b', 'Banane': '#d6c04a',
 }
 
-// ── Image Upload Helper ──────────────────────────────────────
+// ── Client-Side WebP Image Optimizer (converts heavy ChatGPT PNG/JPG to tiny crisp WebP) ──
+function formatFileSize(bytes) {
+  if (!bytes || bytes < 1024) return `${bytes || 0} o`
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} Ko`
+  return `${(bytes / (1024 * 1024)).toFixed(2)} Mo`
+}
+
+async function optimizeImageToWebP(fileOrBlob, { maxDim = 900, quality = 0.82 } = {}) {
+  const mime = fileOrBlob?.type || ''
+  // Skip SVG / animated GIFs / already-tiny WebP files
+  if (mime === 'image/svg+xml' || mime === 'image/gif') {
+    return { blob: fileOrBlob, ext: mime === 'image/svg+xml' ? 'svg' : 'gif', contentType: mime, optimized: false }
+  }
+  if (mime === 'image/webp' && fileOrBlob.size <= 140 * 1024) {
+    return { blob: fileOrBlob, ext: 'webp', contentType: 'image/webp', optimized: false }
+  }
+
+  return new Promise((resolve) => {
+    const objectUrl = URL.createObjectURL(fileOrBlob)
+    const img = new Image()
+    img.crossOrigin = 'anonymous'
+    img.onload = () => {
+      try {
+        let { naturalWidth: w, naturalHeight: h } = img
+        if (!w || !h) {
+          URL.revokeObjectURL(objectUrl)
+          resolve({ blob: fileOrBlob, ext: 'png', contentType: mime || 'image/png', optimized: false })
+          return
+        }
+        if (w > maxDim || h > maxDim) {
+          const ratio = Math.min(maxDim / w, maxDim / h)
+          w = Math.max(1, Math.round(w * ratio))
+          h = Math.max(1, Math.round(h * ratio))
+        }
+        const canvas = document.createElement('canvas')
+        canvas.width = w
+        canvas.height = h
+        const ctx = canvas.getContext('2d')
+        ctx.imageSmoothingEnabled = true
+        ctx.imageSmoothingQuality = 'high'
+        ctx.clearRect(0, 0, w, h)
+        ctx.drawImage(img, 0, 0, w, h)
+        canvas.toBlob(
+          (webpBlob) => {
+            URL.revokeObjectURL(objectUrl)
+            if (webpBlob && webpBlob.type === 'image/webp' && webpBlob.size > 0) {
+              resolve({ blob: webpBlob, ext: 'webp', contentType: 'image/webp', optimized: true })
+            } else {
+              const fallbackExt = (fileOrBlob.name?.split('.').pop() || 'png').toLowerCase()
+              resolve({ blob: fileOrBlob, ext: fallbackExt, contentType: mime || 'image/png', optimized: false })
+            }
+          },
+          'image/webp',
+          quality
+        )
+      } catch {
+        URL.revokeObjectURL(objectUrl)
+        const fallbackExt = (fileOrBlob.name?.split('.').pop() || 'png').toLowerCase()
+        resolve({ blob: fileOrBlob, ext: fallbackExt, contentType: mime || 'image/png', optimized: false })
+      }
+    }
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl)
+      const fallbackExt = (fileOrBlob.name?.split('.').pop() || 'png').toLowerCase()
+      resolve({ blob: fileOrBlob, ext: fallbackExt, contentType: mime || 'image/png', optimized: false })
+    }
+    img.src = objectUrl
+  })
+}
+
+// ── Image Upload Helper (auto-converts to WebP + 1-year CDN cache) ──
 async function uploadImage(file, folder = 'products') {
-  const ext = file.name.split('.').pop()
+  const originalSize = file.size || 0
+  const { blob, ext, contentType, optimized } = await optimizeImageToWebP(file, { maxDim: 900, quality: 0.82 })
   const filename = `${folder}/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`
-  const { error } = await supabase.storage.from(STORAGE_BUCKET).upload(filename, file, {
-    cacheControl: '3600',
+  const { error } = await supabase.storage.from(STORAGE_BUCKET).upload(filename, blob, {
+    cacheControl: '31536000',
     upsert: false,
-    contentType: file.type,
+    contentType,
   })
   if (error) throw error
-  return `${SUPABASE_URL}/storage/v1/object/public/${STORAGE_BUCKET}/${filename}`
+  return {
+    url: `${SUPABASE_URL}/storage/v1/object/public/${STORAGE_BUCKET}/${filename}`,
+    originalSize,
+    finalSize: blob.size || originalSize,
+    optimized,
+  }
 }
 
 // ── ImageUploadField ─────────────────────────────────────────
 function ImageUploadField({ label, value, onChange, folder = 'products' }) {
   const [uploading, setUploading] = useState(false)
   const [preview, setPreview] = useState(value || '')
+  const [optNote, setOptNote] = useState('')
   const inputRef = useRef(null)
 
   useEffect(() => { setPreview(value || '') }, [value])
@@ -852,18 +929,22 @@ function ImageUploadField({ label, value, onChange, folder = 'products' }) {
   async function handleFile(e) {
     const file = e.target.files?.[0]
     if (!file) return
-    // Local preview immediately
     const localUrl = URL.createObjectURL(file)
     setPreview(localUrl)
+    setOptNote('')
     setUploading(true)
     try {
-      const url = await uploadImage(file, folder)
+      const { url, originalSize, finalSize, optimized } = await uploadImage(file, folder)
       onChange(url)
       setPreview(url)
+      if (optimized && originalSize > finalSize) {
+        setOptNote(`✓ WebP optimisé (${formatFileSize(originalSize)} → ${formatFileSize(finalSize)})`)
+      }
     } catch (err) {
       alert('Erreur upload: ' + err.message)
       setPreview(value || '')
     } finally {
+      URL.revokeObjectURL(localUrl)
       setUploading(false)
       if (inputRef.current) inputRef.current.value = ''
     }
@@ -876,7 +957,7 @@ function ImageUploadField({ label, value, onChange, folder = 'products' }) {
         {preview && (
           <div className="admin-img-field__preview">
             <img src={preview} alt="preview" onError={() => setPreview('')} />
-            {uploading && <div className="admin-img-field__uploading"><span className="admin-spinner" /> Upload...</div>}
+            {uploading && <div className="admin-img-field__uploading"><span className="admin-spinner" /> WebP...</div>}
           </div>
         )}
         <div className="admin-img-field__controls">
@@ -886,8 +967,9 @@ function ImageUploadField({ label, value, onChange, folder = 'products' }) {
             onClick={() => inputRef.current?.click()}
             disabled={uploading}
           >
-            {uploading ? <><span className="admin-spinner" /> Envoi...</> : '📷 Choisir une photo'}
+            {uploading ? <><span className="admin-spinner" /> Optimisation WebP...</> : '📷 Choisir une photo (Auto-WebP)'}
           </button>
+          {optNote && <span style={{ fontSize: '0.75rem', color: '#22c55e', fontWeight: 600 }}>{optNote}</span>}
           <input
             ref={inputRef}
             type="file"
@@ -1325,6 +1407,50 @@ function ProductsTab({ products, categories, brands, onRefresh, addToast }) {
   const [saving, setSaving] = useState(false)
   const [search, setSearch] = useState('')
   const [filterCat, setFilterCat] = useState('all')
+  const [bulkOptProgress, setBulkOptProgress] = useState(null)
+
+  const unoptimizedProducts = products.filter(
+    (p) => typeof p.image === 'string' && p.image.includes('supabase.co/storage') && /\.(png|jpe?g)(\?|$)/i.test(p.image)
+  )
+
+  async function handleBulkOptimizeWebP() {
+    if (!unoptimizedProducts.length || bulkOptProgress) return
+    if (!window.confirm(`Convertir ${unoptimizedProducts.length} images PNG/JPG existantes en WebP léger (≤900px) ? Les produits seront mis à jour automatiquement.`)) return
+
+    let converted = 0
+    let savedBytes = 0
+    setBulkOptProgress({ current: 0, total: unoptimizedProducts.length })
+
+    for (let i = 0; i < unoptimizedProducts.length; i++) {
+      const prod = unoptimizedProducts[i]
+      setBulkOptProgress({ current: i + 1, total: unoptimizedProducts.length })
+      try {
+        const res = await fetch(prod.image)
+        if (!res.ok) continue
+        const rawBlob = await res.blob()
+        const { url, originalSize, finalSize, optimized } = await uploadImage(rawBlob, 'products')
+        if (!optimized) continue
+        const updatePayload = {
+          image: url,
+          updated_at: new Date().toISOString(),
+        }
+        if (prod.image_hover === prod.image) {
+          updatePayload.image_hover = url
+        }
+        const { error } = await supabase.from('products').update(updatePayload).eq('id', prod.id)
+        if (!error) {
+          converted++
+          savedBytes += Math.max(0, originalSize - finalSize)
+        }
+      } catch (err) {
+        console.warn('[BulkWebP] Skipped', prod.id, err)
+      }
+    }
+
+    setBulkOptProgress(null)
+    addToast(`${converted} images converties en WebP (${formatFileSize(savedBytes)} économisés) !`, 'success')
+    onRefresh()
+  }
 
   // Live slot counts
   const catalogCount = products.filter(p => p.show_in_catalog === true).length
@@ -1566,6 +1692,19 @@ function ProductsTab({ products, categories, brands, onRefresh, addToast }) {
         {filterCat !== 'all' && (
           <button type="button" className="admin-btn admin-btn--sm" onClick={() => setFilterCat('all')}>
             ✕ Réinitialiser ({filtered.length})
+          </button>
+        )}
+        {unoptimizedProducts.length > 0 && (
+          <button
+            type="button"
+            className="admin-btn admin-btn--sm"
+            onClick={handleBulkOptimizeWebP}
+            disabled={!!bulkOptProgress}
+            title="Convertir automatiquement les images PNG/JPG lourdes en WebP léger"
+          >
+            {bulkOptProgress
+              ? `⚡ Optimisation ${bulkOptProgress.current}/${bulkOptProgress.total}...`
+              : `⚡ Optimiser ${unoptimizedProducts.length} PNG/JPG en WebP`}
           </button>
         )}
       </div>

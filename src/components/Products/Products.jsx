@@ -512,7 +512,7 @@ function PremiumProductCard({ product, openCheckoutWith }) {
         <div className="card-image-wrap">
           <LazyImage src={product.image} alt={product.name} className="card-main-image" />
           {product.imageHover && product.imageHover !== product.image && (
-                    <img className="card-hover-image" src={product.imageHover} alt="" aria-hidden="true" />
+                    <img className="card-hover-image" src={product.imageHover} alt="" aria-hidden="true" loading="lazy" decoding="async" />
                   )}
           {product.badge && <span className="card-badge font-display">{product.badge}</span>}
           {discount && <span className="card-discount font-display">-{discount}%</span>}

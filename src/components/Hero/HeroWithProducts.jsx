@@ -231,10 +231,15 @@ const fragmentShader = `
       ) / normW;
       float rgbDiff = (6.0 + sin(f * 500.0 + uv.y * 40.0) * (16.0 * strength + 1.0)) / normW;
 
-      // Sample 2D curlNoise at offset X for R/G/B so each channel crosses the liquid tear boundaries separately
+      // Aspect-corrected noise UVs so portrait mobile waves & glitch blocks match desktop proportions
+      float aspect = uResolution.x / max(1.0, uResolution.y);
       vec2 baseUv = vec2(clamp(uv.x + rgbWave, 0.0, 1.0), uv.y) + shake;
-      vec2 curlG = curlNoise(vec3(baseUv, 1.0) * 2.5 + f * 0.55).xy;
-      vec2 curlR = curlNoise(vec3(baseUv + vec2(rgbDiff * 1.35, 0.0), 1.0) * 2.5 + f * 0.55).xy;
+      vec2 noiseUvG = aspect < 1.0 ? vec2(baseUv.x * aspect * 1.45, baseUv.y) : baseUv;
+      vec2 noiseUvR = aspect < 1.0
+        ? vec2((baseUv.x + rgbDiff * 1.35) * aspect * 1.45, baseUv.y)
+        : (baseUv + vec2(rgbDiff * 1.35, 0.0));
+      vec2 curlG = curlNoise(vec3(noiseUvG, 1.0) * 2.5 + f * 0.55).xy;
+      vec2 curlR = curlNoise(vec3(noiseUvR, 1.0) * 2.5 + f * 0.55).xy;
       vec2 curlB = curlG * 2.0 - curlR;
 
       float r = sampleWater(baseUv + vec2(rgbDiff, 0.0), f, curlR).r;
@@ -242,11 +247,12 @@ const fragmentShader = `
       float b = sampleWater(baseUv - vec2(rgbDiff, 0.0), f, curlB).b;
       vec3 baseRgb = vec3(r, g, b);
 
-      // White noise + 2-layer digital rectangular glitch blocks + dense horizontal scanlines
+      // White noise + 2-layer digital rectangular glitch blocks + crisp horizontal scanlines
       float whiteNoise = (random(uv + mod(f, 10.0)) * 2.0 - 1.0) * (0.15 + strength * 0.15);
+      float blockXScale = aspect < 1.0 ? aspect * 1.45 : 1.0;
 
       float bnTime = floor(f * 20.0) * 200.0;
-      float noiseX = step((snoise3(vec3(0.0, uv.x * 3.0, bnTime)) + 1.0) / 2.0, 0.22);
+      float noiseX = step((snoise3(vec3(0.0, uv.x * 3.0 * blockXScale, bnTime)) + 1.0) / 2.0, 0.22);
       float noiseY = step((snoise3(vec3(0.0, uv.y * 3.0, bnTime)) + 1.0) / 2.0, 0.22);
       float bnMask = noiseX * noiseY;
       float bnUvX = clamp(uv.x + sin(bnTime) * 0.2 + rgbWave, 0.0, 1.0);
@@ -257,7 +263,7 @@ const fragmentShader = `
       ) * bnMask;
 
       float bnTime2 = floor(f * 25.0) * 300.0;
-      float noiseX2 = step((snoise3(vec3(0.0, uv.x * 2.0, bnTime2)) + 1.0) / 2.0, 0.12 + strength * 0.5);
+      float noiseX2 = step((snoise3(vec3(0.0, uv.x * 2.0 * blockXScale, bnTime2)) + 1.0) / 2.0, 0.12 + strength * 0.5);
       float noiseY2 = step((snoise3(vec3(0.0, uv.y * 8.0, bnTime2)) + 1.0) / 2.0, 0.12 + strength * 0.3);
       float bnMask2 = noiseX2 * noiseY2;
       vec3 blockNoise2 = vec3(
@@ -794,20 +800,22 @@ export default function HeroWithProducts() {
       if (cancelled || !isWebGLSupported() || !glCanvasRef.current) return
       try {
         const canvas = glCanvasRef.current
-        // Mobile optimization: render at 0.65x resolution (pixelRatio=1, antialias=false)
-        // stretched smoothly via CSS -> ~20x fewer pixels/frame vs 3x Retina DPR, crisp & silky!
-        const resScale = isMobile ? 0.65 : 1.0
+        // Full CSS resolution + 1.5x DPR cap on mobile: razor-sharp on OLED screens (zero pixelation),
+        // while staying ~4x lighter than 3x DPR and using 0% idle GPU via on-demand rendering!
         const getDims = () => ({
-          w: Math.max(1, Math.floor(window.innerWidth * resScale)),
-          h: Math.max(1, Math.floor(window.innerHeight * resScale)),
+          w: Math.max(1, window.innerWidth),
+          h: Math.max(1, window.innerHeight),
         })
+        const targetDpr = isMobile
+          ? Math.min(window.devicePixelRatio || 1, 1.5)
+          : Math.min(window.devicePixelRatio || 1, 2)
         const renderer = new THREE.WebGLRenderer({
           canvas,
-          antialias: !isMobile,
+          antialias: true,
           alpha: false,
-          powerPreference: isMobile ? 'low-power' : 'high-performance',
+          powerPreference: 'high-performance',
         })
-        renderer.setPixelRatio(isMobile ? 1 : Math.min(window.devicePixelRatio, 2))
+        renderer.setPixelRatio(targetDpr)
         const dims = getDims()
         renderer.setSize(dims.w, dims.h, false)
         s.glRenderer = renderer
@@ -823,7 +831,7 @@ export default function HeroWithProducts() {
           uniforms: {
             uTime: { value: 0 },
             uProgress: { value: 1.0 },
-            uScanFreq: { value: isMobile ? 520.0 : 1200.0 },
+            uScanFreq: { value: isMobile ? 900.0 : 1200.0 },
             uResolution: { value: new THREE.Vector2(dims.w, dims.h) },
             uPrevCenter: { value: initGrad.center.clone() },
             uPrevC0: { value: initGrad.colors[0].clone() },
@@ -872,7 +880,10 @@ export default function HeroWithProducts() {
         if (bgBRef.current) bgBRef.current.style.display = 'none'
 
         onResize = () => {
-          renderer.setPixelRatio(isMobile ? 1 : Math.min(window.devicePixelRatio, 2))
+          const dpr = isMobile
+            ? Math.min(window.devicePixelRatio || 1, 1.5)
+            : Math.min(window.devicePixelRatio || 1, 2)
+          renderer.setPixelRatio(dpr)
           const d = getDims()
           renderer.setSize(d.w, d.h, false)
           mat.uniforms.uResolution.value.set(d.w, d.h)

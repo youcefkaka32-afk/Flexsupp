@@ -5,20 +5,23 @@ export default function LazyImage({ src, alt, className = '', ...props }) {
   const [loaded, setLoaded] = useState(false)
   const [inView, setInView] = useState(false)
   const containerRef = useRef(null)
+  const imgRef = useRef(null)
+
+  useEffect(() => {
+    setLoaded(false)
+  }, [src])
 
   useEffect(() => {
     const el = containerRef.current
     if (!el) return
 
-    // If IntersectionObserver isn't supported, load immediately
     if (typeof IntersectionObserver === 'undefined') {
       setInView(true)
       return
     }
 
-    // Check if already in viewport on mount (handles above-the-fold images)
     const rect = el.getBoundingClientRect()
-    if (rect.top < window.innerHeight + 300 && rect.bottom > -300) {
+    if (rect.top < window.innerHeight + 350 && rect.bottom > -350) {
       setInView(true)
       return
     }
@@ -30,9 +33,9 @@ export default function LazyImage({ src, alt, className = '', ...props }) {
           observer.disconnect()
         }
       },
-      { 
-        rootMargin: '400px', // preload aggressively before scrolling in
-        threshold: 0 
+      {
+        rootMargin: '450px',
+        threshold: 0,
       }
     )
 
@@ -40,16 +43,21 @@ export default function LazyImage({ src, alt, className = '', ...props }) {
     return () => observer.disconnect()
   }, [])
 
+  // Instant reveal for already-cached images
+  useEffect(() => {
+    if (inView && imgRef.current && imgRef.current.complete && imgRef.current.naturalWidth > 0) {
+      setLoaded(true)
+    }
+  }, [inView, src])
+
   return (
     <div
       ref={containerRef}
       className={`lazy-image-container ${loaded ? 'is-loaded' : ''}`}
     >
-      {/* Brutalist design hairline framework corners */}
       <span className="lazy-image-corner lazy-image-corner--tl" />
       <span className="lazy-image-corner lazy-image-corner--br" />
 
-      {/* Shimmer overlay while image loads */}
       {!loaded && (
         <div className="lazy-image-placeholder">
           <div className="lazy-image-shimmer" />
@@ -58,10 +66,13 @@ export default function LazyImage({ src, alt, className = '', ...props }) {
 
       {inView && (
         <img
+          ref={imgRef}
           src={src}
           alt={alt}
+          loading="lazy"
           decoding="async"
           onLoad={() => setLoaded(true)}
+          onError={() => setLoaded(true)}
           className={`lazy-image-el ${loaded ? 'is-visible' : ''} ${className}`}
           {...props}
         />
@@ -69,5 +80,3 @@ export default function LazyImage({ src, alt, className = '', ...props }) {
     </div>
   )
 }
-
-

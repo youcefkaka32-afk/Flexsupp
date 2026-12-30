@@ -2,14 +2,10 @@ import { useEffect, useRef, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { gsap } from 'gsap'
-import { CustomEase } from 'gsap/CustomEase'
 import * as THREE from 'three'
 import './HeroWithProducts.css'
 import { slides, shoeMarkup } from '../../data/siteData'
 import CartIcon from '../Cart/CartIcon'
-
-gsap.registerPlugin(CustomEase)
-CustomEase.create('heroEase', '0.22, 1, 0.36, 1')
 
 // Escapes HTML special chars to prevent XSS when injecting into innerHTML
 function escHtml(str) {
@@ -30,10 +26,11 @@ function isWebGLSupported() {
   }
 }
 
+// Parse each slide's EXACT original radial-gradient from siteData.js
 function parseRadialGradient(bgStr) {
   let centerX = 0.5
   let centerY = 0.5
-  const centerMatch = bgStr.match(/circle\s+at\s+([\d\.]+)%\s+([\d\.]+)%/)
+  const centerMatch = bgStr.match(/circle\s+at\s+([\d.]+)%\s+([\d.]+)%/)
   if (centerMatch) {
     centerX = parseFloat(centerMatch[1]) / 100
     centerY = 1.0 - parseFloat(centerMatch[2]) / 100
@@ -41,7 +38,7 @@ function parseRadialGradient(bgStr) {
 
   const colors = []
   const offsets = []
-  const colorStopRegex = /(#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3})\s+([\d\.]+)%/g
+  const colorStopRegex = /(#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3})\s+([\d.]+)%/g
   let match
   while ((match = colorStopRegex.exec(bgStr)) !== null) {
     colors.push(new THREE.Color(match[1]))
@@ -56,7 +53,7 @@ function parseRadialGradient(bgStr) {
   return {
     center: new THREE.Vector2(centerX, centerY),
     colors: colors.slice(0, 4),
-    offsets: offsets.slice(0, 4)
+    offsets: offsets.slice(0, 4),
   }
 }
 
@@ -68,12 +65,17 @@ const vertexShader = `
   }
 `
 
+// Runs AirZone's water.glsl (curlNoise liquid tear) + GlitchNoisePass (rgbWave, rgbDiff,
+// 2-layer digital blocks, scanlines, whiteNoise, CircularIn fade-out) directly on
+// Flex Supps' EXACT original radial-gradient colors from siteData.js.
+// Uses clamp() on X so side margins stay completely clean with zero wrap artifacts,
+// and smoothly decays distortion to 0 as progress -> 1 so there is ZERO last-second snap!
 const fragmentShader = `
   uniform float uTime;
   uniform float uProgress;
-  uniform float uGlitch;
+  uniform float uScanFreq;
   uniform vec2 uResolution;
-  
+
   uniform vec2 uPrevCenter;
   uniform vec3 uPrevC0;
   uniform vec3 uPrevC1;
@@ -90,35 +92,76 @@ const fragmentShader = `
 
   varying vec2 vUv;
 
-  vec3 permute(vec3 x) { return mod(((x*34.0)+1.0)*x, 289.0); }
-
-  float snoise(vec2 v){
-    const vec4 C = vec4(0.211324865405187, 0.366025403784439,
-             -0.577350269189626, 0.024390243902439);
-    vec2 i  = floor(v + dot(v, C.yy) );
-    vec2 x0 = v -   i + dot(i, C.xx);
-    vec2 i1;
-    i1 = (x0.x > x0.y) ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
-    vec4 x12 = x0.xyxy + C.xxzz;
-    x12.xy -= i1;
-    i = mod(i, 289.0);
-    vec3 p = permute( permute( i.y + vec3(0.0, i1.y, 1.0) )
-    + i.x + vec3(0.0, i1.x, 1.0) );
-    vec3 m = max(0.5 - vec3(dot(x0,x0), dot(x12.xy,x12.xy),
-      dot(x12.zw,x12.zw)), 0.0);
-    m = m*m ;
-    m = m*m ;
-    vec3 x = 2.0 * fract(p * C.www) - 1.0 ;
-    vec3 h = abs(x) - 0.5 ;
-    vec3 a0 = x - floor(x + 0.5);
-    vec3 g;
-    g.x  = a0.x  * x0.x  + h.x  * x0.y;
-    g.yz = a0.yz * x12.xz + h.yz * x12.yw;
-    return 130.0 * dot(m, g);
+  float random(vec2 c) {
+    return fract(sin(dot(c.xy, vec2(12.9898, 78.233))) * 43758.5453);
   }
 
+  vec3 mod289(vec3 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
+  vec4 mod289(vec4 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
+  vec4 permute(vec4 x) { return mod289(((x * 34.0) + 1.0) * x); }
+  vec4 taylorInvSqrt(vec4 r) { return 1.79284291400159 - 0.85373472095314 * r; }
+
+  float snoise3(vec3 v) {
+    const vec2 C = vec2(1.0 / 6.0, 1.0 / 3.0);
+    const vec4 D = vec4(0.0, 0.5, 1.0, 2.0);
+    vec3 i = floor(v + dot(v, C.yyy));
+    vec3 x0 = v - i + dot(i, C.xxx);
+    vec3 g = step(x0.yzx, x0.xyz);
+    vec3 l = 1.0 - g;
+    vec3 i1 = min(g.xyz, l.zxy);
+    vec3 i2 = max(g.xyz, l.zxy);
+    vec3 x1 = x0 - i1 + C.xxx;
+    vec3 x2 = x0 - i2 + C.yyy;
+    vec3 x3 = x0 - D.yyy;
+    i = mod289(i);
+    vec4 p = permute(permute(permute(i.z + vec4(0.0, i1.z, i2.z, 1.0)) + i.y + vec4(0.0, i1.y, i2.y, 1.0)) + i.x + vec4(0.0, i1.x, i2.x, 1.0));
+    float n_ = 0.142857142857;
+    vec3 ns = n_ * D.wyz - D.xzx;
+    vec4 j = p - 49.0 * floor(p * ns.z * ns.z);
+    vec4 x_ = floor(j * ns.z);
+    vec4 y_ = floor(j - 7.0 * x_);
+    vec4 x = x_ * ns.x + ns.yyyy;
+    vec4 y = y_ * ns.x + ns.yyyy;
+    vec4 h = 1.0 - abs(x) - abs(y);
+    vec4 b0 = vec4(x.xy, y.xy);
+    vec4 b1 = vec4(x.zw, y.zw);
+    vec4 s0 = floor(b0) * 2.0 + 1.0;
+    vec4 s1 = floor(b1) * 2.0 + 1.0;
+    vec4 sh = -step(h, vec4(0.0));
+    vec4 a0 = b0.xzyw + s0.xzyw * sh.xxyy;
+    vec4 a1 = b1.xzyw + s1.xzyw * sh.zzww;
+    vec3 p0 = vec3(a0.xy, h.x);
+    vec3 p1 = vec3(a0.zw, h.y);
+    vec3 p2 = vec3(a1.xy, h.z);
+    vec3 p3 = vec3(a1.zw, h.w);
+    vec4 norm = taylorInvSqrt(vec4(dot(p0, p0), dot(p1, p1), dot(p2, p2), dot(p3, p3)));
+    p0 *= norm.x; p1 *= norm.y; p2 *= norm.z; p3 *= norm.w;
+    vec4 m = max(0.6 - vec4(dot(x0, x0), dot(x1, x1), dot(x2, x2), dot(x3, x3)), 0.0);
+    m = m * m;
+    return 42.0 * dot(m * m, vec4(dot(p0, x0), dot(p1, x1), dot(p2, x2), dot(p3, x3)));
+  }
+
+  vec3 curlNoise(vec3 p) {
+    const float e = 0.1;
+    float n1 = snoise3(vec3(p.x, p.y + e, p.z));
+    float n2 = snoise3(vec3(p.x, p.y - e, p.z));
+    float n3 = snoise3(vec3(p.x, p.y, p.z + e));
+    float n4 = snoise3(vec3(p.x, p.y, p.z - e));
+    float n5 = snoise3(vec3(p.x + e, p.y, p.z));
+    float n6 = snoise3(vec3(p.x - e, p.y, p.z));
+    float x = n2 - n1 - n4 + n3;
+    float y = n4 - n3 - n6 + n5;
+    float z = n6 - n5 - n2 + n1;
+    const float divisor = 1.0 / (2.0 * e);
+    return normalize(vec3(x, y, z) * divisor);
+  }
+
+  float CircularIn(float t) {
+    return sqrt(max(0.0, (2.0 - t) * t));
+  }
+
+  // Exact original Flex Supps radial-gradient renderer
   vec3 getGradient(vec2 uv, vec2 center, vec3 c0, vec3 c1, vec3 c2, vec3 c3, vec4 offsets) {
-    // Ambient animation: slowly breathe the center position
     vec2 animCenter = center + vec2(
       sin(uTime * 0.22) * 0.03,
       cos(uTime * 0.18) * 0.02
@@ -126,72 +169,111 @@ const fragmentShader = `
     vec2 aspectUV = (uv - animCenter) * vec2(uResolution.x / uResolution.y, 1.0);
     float dist = length(aspectUV);
     float scaledDist = dist * 0.75;
-    
+
     if (scaledDist < offsets.y) {
-      return mix(c0, c1, (scaledDist - offsets.x) / (offsets.y - offsets.x));
+      return mix(c0, c1, (scaledDist - offsets.x) / max(0.0001, offsets.y - offsets.x));
     } else if (scaledDist < offsets.z) {
-      return mix(c1, c2, (scaledDist - offsets.y) / (offsets.z - offsets.y));
+      return mix(c1, c2, (scaledDist - offsets.y) / max(0.0001, offsets.z - offsets.y));
     } else {
-      return mix(c2, c3, clamp((scaledDist - offsets.z) / (offsets.w - offsets.z), 0.0, 1.0));
+      return mix(c2, c3, clamp((scaledDist - offsets.z) / max(0.0001, offsets.w - offsets.z), 0.0, 1.0));
     }
+  }
+
+  // Amplified AirZone water.glsl liquid warping + organic liquid continent tear mask
+  // Keeps exact original Flex Supps radial-gradient colors at rest (f=0 and f=1),
+  // while mid-transition swirls both colors in 2D and tears crisp liquid boundaries between them!
+  vec3 sampleWater(vec2 uv, float f, vec2 curlXY) {
+    float env = sin(f * 3.14159265);
+    vec2 disp0 = vec2(curlXY.y * 0.24, curlXY.x * 1.05) * f;
+    vec2 disp1 = vec2(curlXY.y * 0.24, curlXY.x * 1.05) * (1.0 - f);
+    vec2 uv0 = vec2(clamp(uv.x + disp0.x, 0.0, 1.0), fract(uv.y + disp0.y));
+    vec2 uv1 = vec2(clamp(uv.x + disp1.x, 0.0, 1.0), fract(uv.y + disp1.y));
+    vec3 t0 = getGradient(uv0, uPrevCenter, uPrevC0, uPrevC1, uPrevC2, uPrevC3, uPrevOffsets);
+    vec3 t1 = getGradient(uv1, uNextCenter, uNextC0, uNextC1, uNextC2, uNextC3, uNextOffsets);
+
+    // Balanced organic liquid wave boundary between old & new slide colors
+    float liquidField = 0.5 + curlXY.x * 0.36 + curlXY.y * 0.20;
+    float tearMix = smoothstep(liquidField - 0.14, liquidField + 0.14, f);
+    float finalMix = mix(f, tearMix, env * 0.72);
+    return mix(t0, t1, finalMix);
   }
 
   void main() {
     vec2 uv = vUv;
-    
-    if (uGlitch > 0.0) {
-      float rows = 28.0;
-      float rowId = floor(uv.y * rows);
-      float randomShift = fract(sin(rowId * 123.456 + floor(uTime * 32.0)) * 43758.5453);
-      if (randomShift > 0.85 - uGlitch * 0.12) {
-        uv.x += (randomShift - 0.5) * 0.045 * uGlitch;
-      }
+    float f = clamp(uProgress, 0.0, 1.0);
+    vec3 color;
+
+    // Fast path at rest: 100% crisp original Flex Supps gradient with zero overhead
+    if (f >= 0.999) {
+      color = getGradient(uv, uNextCenter, uNextC0, uNextC1, uNextC2, uNextC3, uNextOffsets);
+    } else {
+      // Exact AirZone GlitchNoisePass: full strength=1.0 throughout, melts cleanly at 85% -> 100%
+      float strength = 1.0;
+
+      vec2 shake = vec2(strength * 8.0 + 0.5) * vec2(
+        random(vec2(f)) * 2.0 - 1.0,
+        random(vec2(f * 2.0)) * 2.0 - 1.0
+      ) / uResolution.y;
+
+      float y = uv.y * uResolution.y;
+      float rgbWave = (
+        snoise3(vec3(0.0, y * 0.01, f * 400.0)) * (2.0 + strength * 32.0) *
+        snoise3(vec3(0.0, y * 0.02, f * 200.0)) * (1.0 + strength * 4.0) +
+        step(0.9995, sin(y * 0.005 + f * 1.6)) * 12.0 +
+        step(0.9999, sin(y * 0.005 + f * 2.0)) * -18.0
+      ) / uResolution.x;
+      float rgbDiff = (6.0 + sin(f * 500.0 + uv.y * 40.0) * (16.0 * strength + 1.0)) / uResolution.x;
+
+      // Sample 2D curlNoise at offset X for R/G/B so each channel crosses the liquid tear boundaries separately
+      vec2 baseUv = vec2(clamp(uv.x + rgbWave, 0.0, 1.0), uv.y) + shake;
+      vec2 curlG = curlNoise(vec3(baseUv, 1.0) * 2.5 + f * 0.55).xy;
+      vec2 curlR = curlNoise(vec3(baseUv + vec2(rgbDiff * 1.35, 0.0), 1.0) * 2.5 + f * 0.55).xy;
+      vec2 curlB = curlG * 2.0 - curlR;
+
+      float r = sampleWater(baseUv + vec2(rgbDiff, 0.0), f, curlR).r;
+      float g = sampleWater(baseUv, f, curlG).g;
+      float b = sampleWater(baseUv - vec2(rgbDiff, 0.0), f, curlB).b;
+      vec3 baseRgb = vec3(r, g, b);
+
+      // White noise + 2-layer digital rectangular glitch blocks + dense horizontal scanlines
+      float whiteNoise = (random(uv + mod(f, 10.0)) * 2.0 - 1.0) * (0.15 + strength * 0.15);
+
+      float bnTime = floor(f * 20.0) * 200.0;
+      float noiseX = step((snoise3(vec3(0.0, uv.x * 3.0, bnTime)) + 1.0) / 2.0, 0.22);
+      float noiseY = step((snoise3(vec3(0.0, uv.y * 3.0, bnTime)) + 1.0) / 2.0, 0.22);
+      float bnMask = noiseX * noiseY;
+      float bnUvX = clamp(uv.x + sin(bnTime) * 0.2 + rgbWave, 0.0, 1.0);
+      vec3 blockNoise = vec3(
+        sampleWater(vec2(bnUvX + rgbDiff, uv.y), f, curlR).r,
+        sampleWater(vec2(bnUvX, uv.y), f, curlG).g,
+        sampleWater(vec2(bnUvX - rgbDiff, uv.y), f, curlB).b
+      ) * bnMask;
+
+      float bnTime2 = floor(f * 25.0) * 300.0;
+      float noiseX2 = step((snoise3(vec3(0.0, uv.x * 2.0, bnTime2)) + 1.0) / 2.0, 0.12 + strength * 0.5);
+      float noiseY2 = step((snoise3(vec3(0.0, uv.y * 8.0, bnTime2)) + 1.0) / 2.0, 0.12 + strength * 0.3);
+      float bnMask2 = noiseX2 * noiseY2;
+      vec3 blockNoise2 = vec3(
+        sampleWater(vec2(bnUvX + rgbDiff, uv.y), f, curlR).r,
+        sampleWater(vec2(bnUvX, uv.y), f, curlG).g,
+        sampleWater(vec2(bnUvX - rgbDiff, uv.y), f, curlB).b
+      ) * bnMask2;
+
+      float waveNoise = (sin(uv.y * uScanFreq) + 1.0) / 2.0 * (0.15 + strength * 0.2);
+
+      // Exact AirZone CircularIn fade-out envelope (85% -> 100%)
+      float diffuse = (1.0 - smoothstep(0.85, 1.0, f)) * smoothstep(0.0, 0.03, f);
+      diffuse = CircularIn(diffuse);
+
+      vec3 glitched = baseRgb * (1.0 - bnMask - bnMask2) + (vec3(whiteNoise) + blockNoise + blockNoise2 - vec3(waveNoise));
+      color = mix(baseRgb, glitched, diffuse);
     }
 
-    float freq = 2.8;
-    float warpStrength = sin(uProgress * 3.14159265);
-    float amp = 0.35 * warpStrength;
-    
-    float t = uTime * 0.15;
-    // Subtle ambient drift on the static gradient
-    float ambientDrift = 0.018;
-    float staticAmp = 0.025 + ambientDrift * (0.5 + 0.5 * sin(uTime * 0.3));
-    
-    float nX = snoise(uv * freq + vec2(t, uProgress * 1.5));
-    float nY = snoise(uv * freq + vec2(uProgress * 1.5, t + 8.0));
-    
-    vec2 distUVPrev = uv + vec2(nX, nY) * (amp + staticAmp);
-    vec2 distUVNext = uv - vec2(nX, nY) * (amp + staticAmp);
-    
-    float rShift = 0.012 * uGlitch;
-    float bShift = -0.012 * uGlitch;
-
-    vec2 rPrev = distUVPrev + vec2(rShift, 0.0);
-    vec2 gPrev = distUVPrev;
-    vec2 bPrev = distUVPrev + vec2(bShift, 0.0);
-
-    float rPrevCol = getGradient(rPrev, uPrevCenter, uPrevC0, uPrevC1, uPrevC2, uPrevC3, uPrevOffsets).r;
-    float gPrevCol = getGradient(gPrev, uPrevCenter, uPrevC0, uPrevC1, uPrevC2, uPrevC3, uPrevOffsets).g;
-    float bPrevCol = getGradient(bPrev, uPrevCenter, uPrevC0, uPrevC1, uPrevC2, uPrevC3, uPrevOffsets).b;
-    vec3 colorPrev = vec3(rPrevCol, gPrevCol, bPrevCol);
-
-    vec2 rNext = distUVNext + vec2(rShift, 0.0);
-    vec2 gNext = distUVNext;
-    vec2 bNext = distUVNext + vec2(bShift, 0.0);
-
-    float rNextCol = getGradient(rNext, uNextCenter, uNextC0, uNextC1, uNextC2, uNextC3, uNextOffsets).r;
-    float gNextCol = getGradient(gNext, uNextCenter, uNextC0, uNextC1, uNextC2, uNextC3, uNextOffsets).g;
-    float bNextCol = getGradient(bNext, uNextCenter, uNextC0, uNextC1, uNextC2, uNextC3, uNextOffsets).b;
-    vec3 colorNext = vec3(rNextCol, gNextCol, bNextCol);
-
-    float blendNoise = snoise(uv * 3.0 + vec2(0.0, uProgress * 2.0)) * 0.12;
-    float mixFactor = clamp(uProgress + blendNoise * warpStrength, 0.0, 1.0);
-    
-    vec3 color = mix(colorPrev, colorNext, mixFactor);
-    
+    // Exact original Flex Supps bottom white fade (opens up slightly mid-transition)
     float bottomFade = smoothstep(0.35, 0.0, uv.y);
-    color = mix(color, vec3(1.0, 1.0, 1.0), bottomFade * 0.95);
-    
+    float fadeStrength = mix(0.95, 0.62, sin(f * 3.14159265));
+    color = mix(color, vec3(1.0, 1.0, 1.0), bottomFade * fadeStrength);
+
     gl_FragColor = vec4(color, 1.0);
   }
 `
@@ -201,55 +283,170 @@ export default function HeroWithProducts() {
   const glCanvasRef = useRef(null)
   const bgARef = useRef(null)
   const bgBRef = useRef(null)
-  const grainRef = useRef(null)
-  const glitchRef = useRef(null)
-  const vhsRef = useRef(null)
   const prevBtnRef = useRef(null)
   const nextBtnRef = useRef(null)
   const cursorRef = useRef(null)
-  const titleFrontRef = useRef(null)
-  const titleBackRef = useRef(null)
-  const shoeStageRef = useRef(null)
-  const shoeFloatRef = useRef(null)
-  const shoeBaseRef = useRef(null)
-  const shoeTiltRef = useRef(null)
-  const shoeMountRef = useRef(null)
   const infoSubRef = useRef(null)
   const infoKickerRef = useRef(null)
   const voirPlusRef = useRef(null)
   const dotsRef = useRef(null)
 
+  // Two independent slide slots (0 and 1) for simultaneous counter-directional transitions
+  const slotARefs = useRef({
+    root: null,
+    titleBack: null,
+    titleFront: null,
+    shoeStage: null,
+    shoeFloat: null,
+    shoeBase: null,
+    shoeTilt: null,
+    shoeMount: null,
+  })
+  const slotBRefs = useRef({
+    root: null,
+    titleBack: null,
+    titleFront: null,
+    shoeStage: null,
+    shoeFloat: null,
+    shoeBase: null,
+    shoeTilt: null,
+    shoeMount: null,
+  })
+
   const navigate = useNavigate()
   const { t, i18n } = useTranslation()
+
   const state = useRef({
     currentIndex: 0,
+    activeSlot: 0,
     activeBackground: null,
     inactiveBackground: null,
     autoplay: null,
     paused: false,
     isHeroVisible: true,
     transitioning: false,
-    lastNoiseTime: 0,
-    glitchPower: 0,
     cursorTarget: { x: 0, y: 0 },
     cursorPos: { x: 0, y: 0 },
     isGLActive: false,
     glRenderer: null,
     glMaterial: null,
-    floatTl: null,
-    tilt: { x: 0, y: 0, ry: 0, rx: 0, scale: 1 },
+    glWakeRender: null,
+    floatTIs: [null, null],
+    tilt: { x: 0, y: 0, ry: 0, rx: 0 },
     setTiltX: null,
     setTiltY: null,
     setTiltRX: null,
     setTiltRY: null,
   })
 
+  const getSlot = (slotIdx) => (slotIdx === 0 ? slotARefs.current : slotBRefs.current)
+
   const isMobileDevice = () => {
     if (typeof window === 'undefined') return false
     return window.innerWidth <= 768 || window.matchMedia('(hover: none) and (pointer: coarse)').matches
   }
 
-  const applyBackground = (slide, layer) => {
+  // Original titleSplit helper (2-letter outline split from siteData.js)
+  const titleSpec = (slide) => {
+    const letters = slide.title.split('')
+    const visibleFront = slide.titleSplit?.front || []
+    const visibleBack = slide.titleSplit?.back || []
+    const outlines = slide.titleSplit?.outlines || []
+    return letters.map((letter, index) => ({
+      letter,
+      frontVisible: visibleFront.includes(index),
+      backVisible: visibleBack.includes(index),
+      outline: outlines.includes(index),
+    }))
+  }
+
+  const buildTitleLayerHtml = useCallback((slide, layer) => {
+    const isFront = layer === 'front'
+    const isAr = i18n.language === 'ar'
+
+    if (isAr) {
+      if (!isFront) return ''
+      const key = slide.title.toLowerCase()
+      const translatedTitle = t(`hero.slides.${key}.title`, slide.title)
+      return `<span class="letter solid" data-idx="0">${escHtml(translatedTitle)}</span>`
+    }
+
+    const spec = titleSpec(slide)
+    return spec
+      .map((item, index) => {
+        const visible = isFront ? item.frontVisible : item.backVisible
+        const visibilityClass = visible ? '' : 'hidden'
+        const outlineClass = item.outline ? 'outline' : 'solid'
+        return `<span class="letter ${outlineClass} ${visibilityClass}" data-idx="${index}">${escHtml(item.letter)}</span>`
+      })
+      .join('')
+  }, [i18n.language, t])
+
+  const populateSlot = useCallback((slotIdx, slideIndex) => {
+    const slot = getSlot(slotIdx)
+    const slide = slides[slideIndex]
+    if (!slot.titleBack || !slot.titleFront || !slot.shoeStage || !slot.shoeBase || !slot.shoeMount) return
+
+    // Original title styling & 2-letter outline split
+    const alignLeft = slide.titleStyle?.align === 'left'
+    const isLong = slide.title.length > 8
+    const topPos = slide.titleStyle?.top || '53%'
+    const leftPos = slide.titleStyle?.left || '50%'
+    const widthVal = slide.titleStyle?.width || 'auto'
+
+    slot.titleFront.style.top = topPos
+    slot.titleFront.style.left = leftPos
+    slot.titleFront.style.width = widthVal
+    slot.titleFront.style.justifyContent = alignLeft ? 'flex-start' : 'center'
+    slot.titleBack.style.top = topPos
+    slot.titleBack.style.left = leftPos
+    slot.titleBack.style.width = widthVal
+    slot.titleBack.style.justifyContent = alignLeft ? 'flex-start' : 'center'
+
+    slot.titleFront.className = `title-layer front${isLong ? ' long-title' : ''}`
+    slot.titleBack.className = `title-layer back${isLong ? ' long-title' : ''}`
+    slot.titleFront.innerHTML = buildTitleLayerHtml(slide, 'front')
+    slot.titleBack.innerHTML = buildTitleLayerHtml(slide, 'back')
+
+    // Original product size & full scale (Protein 1.9, Vitamins 1.4, Mass Gainer 1.4, Creatine 2.2)
+    slot.shoeStage.style.left = slide.shoeStyle?.left || '50%'
+    slot.shoeStage.style.top = slide.shoeStyle?.top || '50%'
+    slot.shoeStage.style.width = slide.shoeStyle?.width || '400px'
+    slot.shoeStage.style.height = slide.shoeStyle?.height || '400px'
+
+    const isMobile = window.innerWidth <= 768
+    const isSmallMobile = window.innerWidth <= 520
+    const baseScale = parseFloat(slide.shoeStyle?.scale || '1.0')
+    const isSmallerOnMobile = slide.shoe === 'extra' || slide.shoe === 'superfly'
+    const mobileReduction = isSmallerOnMobile
+      ? (isSmallMobile ? 0.70 : 0.76)
+      : (isSmallMobile ? 0.85 : 0.90)
+    const computedScale = isMobile ? baseScale * mobileReduction : baseScale
+    slot.shoeBase.style.transform = `rotate(${slide.shoeStyle?.baseRotate || '0deg'}) scale(${computedScale})`
+
+    const shoe = shoeMarkup[slide.shoe] || shoeMarkup.superfly
+    slot.shoeMount.innerHTML = ''
+    const img = document.createElement('img')
+    img.className = 'shoe-svg'
+    img.src = shoe.src
+    img.alt = shoe.alt
+    img.draggable = false
+    img.loading = 'eager'
+    if (shoe.style) img.style.cssText = shoe.style
+    slot.shoeMount.appendChild(img)
+  }, [buildTitleLayerHtml])
+
+  // Start gentle float seamlessly on a slot (so it is ALREADY floating as it glides in — zero snap on settle!)
+  const ensureSlotFloating = useCallback((slotIdx) => {
+    const s = state.current
+    const slot = getSlot(slotIdx)
+    if (!slot.shoeFloat) return
+    if (s.floatTIs[slotIdx]) return
+    s.floatTIs[slotIdx] = gsap.timeline({ repeat: -1, yoyo: true, defaults: { ease: 'sine.inOut' } })
+    s.floatTIs[slotIdx].to(slot.shoeFloat, { y: -18, rotationZ: 1.4, duration: 3.2 }, 0)
+  }, [])
+
+  const applyCSSBackground = (slide, layer) => {
     if (!layer) return
     layer.className = 'bg-layer is-active'
     if (slide.backdrop) layer.classList.add(slide.backdrop)
@@ -266,261 +463,25 @@ export default function HeroWithProducts() {
     })
   }
 
-  const syncCTA = (slide) => {
+  const syncCTA = useCallback((slide) => {
     if (!infoSubRef.current || !voirPlusRef.current || !infoKickerRef.current) return
     const key = slide.title.toLowerCase()
-    
     infoKickerRef.current.textContent = t(`hero.slides.${key}.kicker`, slide.kicker)
-    
     if (slide.infoSubHtml) {
-      // infoSubHtml is internal-only markup from siteData.js — not user-controlled input
       infoSubRef.current.innerHTML = slide.infoSubHtml
     } else {
       infoSubRef.current.textContent = t(`hero.slides.${key}.subtitle`, slide.subtitle)
     }
-    
     voirPlusRef.current.textContent = t(`hero.slides.${key}.cta`, slide.cta)
     voirPlusRef.current.href = slide.ctaHref
     voirPlusRef.current.classList.toggle('prominent', !!slide.ctaProminent)
-  }
+  }, [t])
 
-  const titleSpec = (slide) => {
-    const letters = slide.title.split('')
-    const visibleFront = slide.titleSplit?.front || []
-    const visibleBack = slide.titleSplit?.back || []
-    const outlines = slide.titleSplit?.outlines || []
-    return letters.map((letter, index) => {
-      const frontVisible = visibleFront.includes(index)
-      const backVisible = visibleBack.includes(index)
-      const outline = outlines.includes(index)
-      return { letter, frontVisible, backVisible, outline }
+  const syncDots = (index) => {
+    if (!dotsRef.current) return
+    dotsRef.current.querySelectorAll('.slide-dot').forEach((dot, i) => {
+      dot.classList.toggle('active', i === index)
     })
-  }
-
-  const buildTitleLayerHtml = (slide, layer) => {
-    const isFront = layer === 'front'
-    const isAr = i18n.language === 'ar'
-    
-    if (isAr) {
-      if (!isFront) return '' // Do not render back/outline layers for cursive Arabic text
-      const key = slide.title.toLowerCase()
-      const translatedTitle = t(`hero.slides.${key}.title`, slide.title)
-      return `<span class="letter solid" data-idx="0">${escHtml(translatedTitle)}</span>`
-    }
-    
-    const spec = titleSpec(slide)
-    return spec
-      .map((item, index) => {
-        const visible = isFront ? item.frontVisible : item.backVisible
-        const visibilityClass = visible ? '' : 'hidden'
-        const outlineClass = item.outline ? 'outline' : 'solid'
-        return `<span class="letter ${outlineClass} ${visibilityClass}" data-idx="${index}">${escHtml(item.letter)}</span>`
-      })
-      .join('')
-  }
-
-  const applyTitle = (slide) => {
-    if (!titleFrontRef.current || !titleBackRef.current) return
-    const alignLeft = slide.titleStyle?.align === 'left'
-    const styleStr = `top:${slide.titleStyle?.top || '58%'}; left:${slide.titleStyle?.left || '50%'}; width:${slide.titleStyle?.width || 'auto'}; justify-content:${alignLeft ? 'flex-start' : 'center'}; transform:${alignLeft ? 'translate(0, -50%)' : 'translate(-50%, -50%)'};`
-    
-    titleFrontRef.current.setAttribute('style', styleStr)
-    titleBackRef.current.setAttribute('style', styleStr)
-    
-    // Add long-title class if character length is greater than 8
-    const isLong = slide.title.length > 8
-    titleFrontRef.current.className = `title-layer front${isLong ? ' long-title' : ''}`
-    titleBackRef.current.className = `title-layer back${isLong ? ' long-title' : ''}`
-    
-    titleFrontRef.current.innerHTML = buildTitleLayerHtml(slide, 'front')
-    titleBackRef.current.innerHTML = buildTitleLayerHtml(slide, 'back')
-  }
-
-  const applyShoe = (slide) => {
-    if (!shoeStageRef.current || !shoeBaseRef.current || !shoeMountRef.current) return
-    shoeStageRef.current.style.left = slide.shoeStyle?.left || '50%'
-    shoeStageRef.current.style.top = slide.shoeStyle?.top || '50%'
-    shoeStageRef.current.style.width = slide.shoeStyle?.width || '400px'
-    shoeStageRef.current.style.height = slide.shoeStyle?.height || '400px'
-    
-    // On mobile, optimize product image scale
-    const isMobile = window.innerWidth <= 768
-    const isSmallMobile = window.innerWidth <= 520
-    const baseScale = parseFloat(slide.shoeStyle?.scale || '1.0')
-    
-    // Slightly smaller mobile scale for Creatine (extra) and Protein (superfly) to prevent cramping
-    const isSmallerOnMobile = slide.shoe === 'extra' || slide.shoe === 'superfly'
-    const mobileReduction = isSmallerOnMobile 
-      ? (isSmallMobile ? 0.70 : 0.76)
-      : (isSmallMobile ? 0.85 : 0.90)
-    
-    const mobileScale = isMobile ? baseScale * mobileReduction : baseScale
-    shoeBaseRef.current.style.transform = `rotate(${slide.shoeStyle?.baseRotate || '0deg'}) scale(${mobileScale})`
-
-    
-    const shoe = shoeMarkup[slide.shoe] || shoeMarkup.superfly
-    shoeMountRef.current.innerHTML = `
-      <img class="shoe-svg" src="${shoe.src}" alt="${shoe.alt}" style="${shoe.style || ''}" draggable="false" loading="eager" />
-    `
-  }
-
-  const animateEntry = () => {
-    const s = state.current
-    const activeSlide = slides[s.currentIndex]
-    if (!titleFrontRef.current || !titleBackRef.current || !infoKickerRef.current || !infoSubRef.current || !voirPlusRef.current || !shoeStageRef.current) return
-
-    const isMobile = isMobileDevice()
-    const frontLetters = Array.from(titleFrontRef.current.querySelectorAll('.letter'))
-    const backLetters = Array.from(titleBackRef.current.querySelectorAll('.letter'))
-    const allLetters = [...frontLetters, ...backLetters]
-
-    const alignLeft = activeSlide.titleStyle?.align === 'left'
-    const xPct = alignLeft ? 0 : -50
-    const yPct = -50
-
-    gsap.killTweensOf([allLetters, infoKickerRef.current, infoSubRef.current, voirPlusRef.current, shoeStageRef.current, titleFrontRef.current, titleBackRef.current])
-    gsap.set([infoKickerRef.current, infoSubRef.current, voirPlusRef.current], { opacity: 0, y: 18 })
-    
-    if (isMobile) {
-      gsap.set([titleFrontRef.current, titleBackRef.current], { opacity: 0, x: 0, y: 0, xPercent: xPct, yPercent: yPct })
-    } else {
-      gsap.set([titleBackRef.current, titleFrontRef.current], { x: 0, y: 0, xPercent: xPct, yPercent: yPct })
-    }
-    
-    if (activeSlide.shoe === 'superfly') {
-      gsap.set(shoeStageRef.current, { opacity: 0, scale: 1.05, y: 600, x: 0, xPercent: -50, yPercent: -50 })
-    } else {
-      gsap.set(shoeStageRef.current, { opacity: 0, scale: 0.88, y: -72, x: -160, xPercent: -50, yPercent: -50 })
-    }
-
-    const entryTl = gsap.timeline()
-    if (activeSlide.shoe === 'superfly') {
-      entryTl.to(shoeStageRef.current, {
-        opacity: 1,
-        x: 0,
-        y: 0,
-        xPercent: -50,
-        yPercent: -50,
-        scale: 1,
-        duration: 1.0,
-        ease: 'power4.out',
-      }, 0)
-    } else {
-      entryTl.to(shoeStageRef.current, {
-        opacity: 1,
-        x: 0,
-        y: 0,
-        xPercent: -50,
-        yPercent: -50,
-        scale: 1,
-        duration: 0.78,
-        ease: 'power3.out',
-      }, 0)
-    }
-
-    const delayStart = activeSlide.shoe === 'superfly' ? 0.08 : 0.1
-
-    if (isMobile) {
-      // Mobile optimization: animate the container to prevent browser layout thrashing on individual letters
-      const duration = 0.7
-      const ease = 'power2.out'
-      
-      gsap.set(allLetters, { opacity: 1, x: 0, y: 0 })
-      
-      if (activeSlide.shoe === 'superfly') {
-        gsap.set([titleFrontRef.current, titleBackRef.current], { y: -80, opacity: 0, xPercent: xPct, yPercent: yPct })
-      } else {
-        gsap.set([titleFrontRef.current, titleBackRef.current], { x: -60, opacity: 0, xPercent: xPct, yPercent: yPct })
-      }
-
-      entryTl.to([titleFrontRef.current, titleBackRef.current], {
-        x: 0,
-        y: 0,
-        opacity: 1,
-        xPercent: xPct,
-        yPercent: yPct,
-        duration: duration,
-        ease: ease,
-      }, delayStart)
-    } else {
-      const isAr = i18n.language === 'ar'
-      const length = isAr ? 1 : activeSlide.title.length
-      const duration = 0.7
-      const ease = 'power3.out'
-
-      for (let i = 0; i < length; i++) {
-        const fl = frontLetters[i]
-        const bl = backLetters[i]
-        if (!fl || (!bl && !isAr)) continue
-
-        const isFVisible = !fl.classList.contains('hidden')
-        const isBVisible = bl ? !bl.classList.contains('hidden') : false
-        const delay = delayStart + i * 0.035
-        const opacityTargets = []
-
-        if (isFVisible) opacityTargets.push(fl)
-        if (bl && isBVisible) opacityTargets.push(bl)
-        if (bl && !isBVisible) gsap.set(bl, { opacity: 0 })
-
-        if (activeSlide.shoe === 'superfly') {
-          if (isFVisible) gsap.set(fl, { opacity: 0, y: -200, x: 0 })
-          else gsap.set(fl, { y: -200, x: 0 })
-          if (bl) gsap.set(bl, { opacity: 0, y: -200, x: 0 })
-        } else {
-          if (isFVisible) gsap.set(fl, { opacity: 0, y: 0, x: -150 })
-          else gsap.set(fl, { y: 0, x: -150 })
-          if (bl) gsap.set(bl, { opacity: 0, y: 0, x: -150 })
-        }
-
-        const targets = bl ? [fl, bl] : [fl]
-        entryTl.to(targets, { y: 0, x: 0, duration: duration, ease: ease }, delay)
-        if (opacityTargets.length > 0) {
-          entryTl.to(opacityTargets, { opacity: 1, duration: duration, ease: ease }, delay)
-        }
-      }
-    }
-
-    entryTl.to([infoKickerRef.current, infoSubRef.current], {
-      opacity: 1,
-      y: 0,
-      duration: 0.32,
-      stagger: 0.1,
-      ease: 'power2.out',
-    }, 0.34)
-
-    entryTl.to(voirPlusRef.current, {
-      opacity: 1,
-      y: 0,
-      duration: 0.42,
-      ease: 'power2.out',
-      letterSpacing: '0.22em',
-    }, 0.44)
-
-    gsap.set(voirPlusRef.current, { letterSpacing: activeSlide.ctaProminent ? '0.16em' : '0.22em' })
-  }
-
-  const spawnGlitchScanlines = () => {
-    if (!glitchRef.current) return
-    glitchRef.current.innerHTML = ''
-    const lines = 10 + Math.floor(Math.random() * 6)
-    for (let i = 0; i < lines; i++) {
-      const line = document.createElement('div')
-      line.className = 'scanline'
-      line.style.top = `${Math.random() * 100}%`
-      line.style.height = `${8 + Math.random() * 20}px`
-      line.style.opacity = `${0.22 + Math.random() * 0.62}`
-      line.style.transform = `translateX(${(Math.random() - 0.5) * 180}px)`
-      line.style.background = `linear-gradient(90deg, rgba(255,255,255,0.02), rgba(255,255,255,${0.04 + Math.random() * 0.12}), rgba(255,255,255,0.02))`
-      glitchRef.current.appendChild(line)
-      gsap.to(line, {
-        opacity: 0,
-        x: (Math.random() - 0.5) * 180,
-        duration: 0.12 + Math.random() * 0.12,
-        delay: Math.random() * 0.08,
-        ease: 'power2.out',
-        onComplete: () => line.remove(),
-      })
-    }
   }
 
   const triggerGLTransition = (prevSlide, nextSlide) => {
@@ -545,383 +506,250 @@ export default function HeroWithProducts() {
     s.glMaterial.uniforms.uNextOffsets.value.set(...nextGrad.offsets)
 
     s.glMaterial.uniforms.uProgress.value = 0.0
+    if (s.glWakeRender) s.glWakeRender()
     gsap.killTweensOf(s.glMaterial.uniforms.uProgress)
     gsap.to(s.glMaterial.uniforms.uProgress, {
       value: 1.0,
-      duration: 0.6,
-      ease: 'power2.out'
-    })
-
-    s.glMaterial.uniforms.uGlitch.value = 1.0
-    gsap.killTweensOf(s.glMaterial.uniforms.uGlitch)
-    gsap.to(s.glMaterial.uniforms.uGlitch, {
-      value: 0.0,
-      duration: 1.2,
-      ease: 'power2.out'
+      duration: 1.5,
+      ease: 'power2.inOut',
+      onUpdate: () => {
+        if (s.glWakeRender) s.glWakeRender()
+      },
     })
   }
 
-  const renderSlide = useCallback((index, immediate = false, skipEntry = false) => {
-    const s = state.current
-    const slide = slides[index]
-    const oldSlide = slides[s.currentIndex]
-    s.currentIndex = index
+  const setSlotInitial = useCallback((slotIdx, slideIndex, animateIn = false) => {
+    const slot = getSlot(slotIdx)
+    const otherSlot = getSlot(slotIdx === 0 ? 1 : 0)
+    const slide = slides[slideIndex]
+    const alignLeft = slide.titleStyle?.align === 'left'
+    const xPct = alignLeft ? 0 : -50
 
-    applyTitle(slide)
-    applyShoe(slide)
-    syncNav(slide)
-    syncCTA(slide)
+    populateSlot(slotIdx, slideIndex)
+    ensureSlotFloating(0)
+    ensureSlotFloating(1)
 
-    // Sync slide indicator dots
-    if (dotsRef.current) {
-      dotsRef.current.querySelectorAll('.slide-dot').forEach((dot, i) => {
-        dot.classList.toggle('active', i === index)
+    if (otherSlot.root) otherSlot.root.style.visibility = 'hidden'
+    if (slot.root) slot.root.style.visibility = 'visible'
+
+    if (animateIn) {
+      gsap.set(slot.shoeStage, { opacity: 0, scale: 0.88, y: 260, x: 0, xPercent: -50, yPercent: -50 })
+      gsap.set([slot.titleBack, slot.titleFront], { opacity: 0, y: -70, x: 0, xPercent: xPct, yPercent: -50 })
+
+      gsap.to(slot.shoeStage, {
+        opacity: 1,
+        scale: 1,
+        y: 0,
+        duration: 1.05,
+        ease: 'power3.out',
       })
-    }
+      gsap.to([slot.titleBack, slot.titleFront], {
+        opacity: 1,
+        y: 0,
+        duration: 0.95,
+        delay: 0.08,
+        ease: 'power3.out',
+      })
 
-    if (immediate) {
-      if (s.isGLActive && s.glMaterial) {
-        const grad = parseRadialGradient(slide.background)
-        s.glMaterial.uniforms.uPrevCenter.value.copy(grad.center)
-        s.glMaterial.uniforms.uPrevC0.value.copy(grad.colors[0])
-        s.glMaterial.uniforms.uPrevC1.value.copy(grad.colors[1])
-        s.glMaterial.uniforms.uPrevC2.value.copy(grad.colors[2])
-        s.glMaterial.uniforms.uPrevC3.value.copy(grad.colors[3])
-        s.glMaterial.uniforms.uPrevOffsets.value.set(...grad.offsets)
-
-        s.glMaterial.uniforms.uNextCenter.value.copy(grad.center)
-        s.glMaterial.uniforms.uNextC0.value.copy(grad.colors[0])
-        s.glMaterial.uniforms.uNextC1.value.copy(grad.colors[1])
-        s.glMaterial.uniforms.uNextC2.value.copy(grad.colors[2])
-        s.glMaterial.uniforms.uNextC3.value.copy(grad.colors[3])
-        s.glMaterial.uniforms.uNextOffsets.value.set(...grad.offsets)
-
-        s.glMaterial.uniforms.uProgress.value = 1.0
-      } else {
-        applyBackground(slide, s.activeBackground)
-        s.activeBackground.classList.add('is-active')
-        s.inactiveBackground.classList.remove('is-active')
-        gsap.set(bgBRef.current, { opacity: 0 })
-        gsap.set(bgARef.current, { opacity: 1 })
+      if (infoKickerRef.current && infoSubRef.current && voirPlusRef.current) {
+        gsap.set([infoKickerRef.current, infoSubRef.current, voirPlusRef.current], { opacity: 0, y: 16 })
+        gsap.to([infoKickerRef.current, infoSubRef.current, voirPlusRef.current], {
+          opacity: 1,
+          y: 0,
+          duration: 0.45,
+          stagger: 0.08,
+          delay: 0.28,
+          ease: 'power2.out',
+        })
       }
-      if (!skipEntry) animateEntry()
-      return
-    }
-
-    if (s.isGLActive) {
-      triggerGLTransition(oldSlide, slide)
     } else {
-      applyBackground(slide, s.inactiveBackground)
-      gsap.killTweensOf([s.activeBackground, s.inactiveBackground])
-      gsap.set(s.inactiveBackground, { opacity: 0 })
-      s.inactiveBackground.classList.add('is-active')
-      gsap.to(s.inactiveBackground, { opacity: 1, duration: 1.6, ease: 'power2.out' })
-      gsap.to(s.activeBackground, {
-        opacity: 0,
-        duration: 1.6,
-        ease: 'power2.out',
-        onComplete: () => { s.activeBackground.classList.remove('is-active') },
-      })
-      ;[s.activeBackground, s.inactiveBackground] = [s.inactiveBackground, s.activeBackground]
+      gsap.set(slot.shoeStage, { opacity: 1, scale: 1, x: 0, y: 0, xPercent: -50, yPercent: -50 })
+      gsap.set([slot.titleBack, slot.titleFront], { opacity: 1, x: 0, y: 0, xPercent: xPct, yPercent: -50 })
     }
-
-    if (!skipEntry) {
-      requestAnimationFrame(() => {
-        animateEntry()
-      })
-    }
-  }, []) // eslint-disable-line
+  }, [populateSlot, ensureSlotFloating])
 
   const scheduleAutoplay = useCallback(() => {
     const s = state.current
     clearTimeout(s.autoplay)
     if (s.paused || s.transitioning) return
     s.autoplay = setTimeout(() => {
-      glitchTo((s.currentIndex + 1) % slides.length)
+      transitionTo((s.currentIndex + 1) % slides.length)
     }, 5600)
   }, []) // eslint-disable-line
 
-  const glitchTo = useCallback((nextIndex) => {
+  // Silky simultaneous dual-slot transition:
+  // - Random direction (horizontal or vertical), product & headline ALWAYS move in OPPOSITE directions
+  // - Energetic pop on product entry (scale 0.84 -> 1.0, power3.out)
+  // - ZERO last-second locking/fidgeting (continuous float already running, smooth power3.out tail, no parallax snap!)
+  const transitionTo = useCallback((nextIndex) => {
     const s = state.current
     if (s.transitioning || nextIndex === s.currentIndex) return
     s.transitioning = true
     s.paused = true
     clearTimeout(s.autoplay)
 
-    const isForward = nextIndex > s.currentIndex || (s.currentIndex === slides.length - 1 && nextIndex === 0)
-    
-    // Choose direction: left, right, up, down
-    // We choose vertical 50% of the time, and horizontal 50% of the time
-    const isVertical = Math.random() > 0.5
-    let direction = 'left'
-    if (isVertical) {
-      direction = isForward ? 'up' : 'down'
-    } else {
-      direction = isForward ? 'left' : 'right'
+    const prevIndex = s.currentIndex
+    const outSlotIdx = s.activeSlot
+    const inSlotIdx = outSlotIdx === 0 ? 1 : 0
+    const outSlot = getSlot(outSlotIdx)
+    const inSlot = getSlot(inSlotIdx)
+
+    s.currentIndex = nextIndex
+    s.activeSlot = inSlotIdx
+
+    const isForward = nextIndex > prevIndex || (prevIndex === slides.length - 1 && nextIndex === 0)
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 800
+    const offX = Math.max(vw * 1.08, 1200)
+    const offY = Math.max(vh * 1.18, 950)
+
+    // Exact AirZone dramatic cross-overlap choreography (random horizontal vs SUPERFLY vertical drop)
+    const useVerticalDrop = Math.random() > 0.65
+    const shoeOutX  = isForward ? offX : -offX
+    const shoeInX   = isForward ? -offX : offX
+    const titleOutX = isForward ? -offX : offX
+    const titleInX  = isForward ? offX : -offX
+
+    const prevSlide = slides[prevIndex]
+    const nextSlide = slides[nextIndex]
+    const nextXPct = nextSlide.titleStyle?.align === 'left' ? 0 : -50
+
+    // Populate incoming slot off-screen before revealing
+    populateSlot(inSlotIdx, nextIndex)
+    syncNav(nextSlide)
+    syncDots(nextIndex)
+
+    // Trigger AirZone water.glsl + GlitchNoisePass on your original Flex Supps colors
+    if (s.isGLActive) {
+      triggerGLTransition(prevSlide, nextSlide)
+    } else if (s.activeBackground && s.inactiveBackground) {
+      applyCSSBackground(nextSlide, s.inactiveBackground)
+      gsap.killTweensOf([s.activeBackground, s.inactiveBackground])
+      gsap.set(s.inactiveBackground, { opacity: 0 })
+      s.inactiveBackground.classList.add('is-active')
+      gsap.to(s.inactiveBackground, { opacity: 1, duration: 1.2, ease: 'power2.inOut' })
+      gsap.to(s.activeBackground, {
+        opacity: 0,
+        duration: 1.2,
+        ease: 'power2.inOut',
+        onComplete: () => s.activeBackground.classList.remove('is-active'),
+      })
+      ;[s.activeBackground, s.inactiveBackground] = [s.inactiveBackground, s.activeBackground]
     }
 
-    let exitX = 0, exitY = 0, exitSkew = 0, exitSc = 0.55
-    let entryX = 0, entryY = 0, entrySkew = 0
-    let letterExitX = 0, letterExitY = 0
-    let letterEntryX = 0, letterEntryY = 0
-    let letterEntrySkew = 0
-
-    if (direction === 'left') {
-      exitX = -1600
-      exitSkew = -28
-      entryX = 1800
-      entrySkew = 22
-      letterExitX = -220
-      letterEntryX = -180
-      letterEntrySkew = 10
-    } else if (direction === 'right') {
-      exitX = 1600
-      exitSkew = 28
-      entryX = -1800
-      entrySkew = -22
-      letterExitX = 220
-      letterEntryX = 180
-      letterEntrySkew = -10
-    } else if (direction === 'up') {
-      exitY = -1200
-      exitSkew = 0
-      entryY = 1400
-      entrySkew = 0
-      letterExitY = -180
-      letterEntryY = 150
-      letterEntrySkew = 0
-    } else if (direction === 'down') {
-      exitY = 1200
-      exitSkew = 0
-      entryY = -1400
-      entrySkew = 0
-      letterExitY = 180
-      letterEntryY = -150
-      letterEntrySkew = 0
+    // Match incoming tilt smoothly with current mouse tilt (zero last-second jump!)
+    if (inSlot.shoeTilt) {
+      const t = s.tilt
+      inSlot.shoeTilt.style.transform = `translate3d(${t.x}px, ${t.y}px, 0px) rotateY(${t.ry}deg) rotateX(${t.rx}deg)`
     }
 
-    const activeSlide = slides[s.currentIndex]
-    const alignLeft = activeSlide.titleStyle?.align === 'left'
-    const xPct = alignLeft ? 0 : -50
-    const yPct = -50
+    if (inSlot.root) inSlot.root.style.visibility = 'visible'
+    gsap.killTweensOf([
+      outSlot.shoeStage, outSlot.titleBack, outSlot.titleFront,
+      inSlot.shoeStage, inSlot.titleBack, inSlot.titleFront,
+      infoKickerRef.current, infoSubRef.current, voirPlusRef.current,
+    ])
 
-    s.glitchPower = 0.9
-    spawnGlitchScanlines()
-    heroRef.current.classList.add('is-glitching')
-
-    // Hard CRT-like shake on titles
-    gsap.to(titleFrontRef.current, {
-      x: 14,
-      skewX: 4,
-      xPercent: xPct,
-      yPercent: yPct,
-      duration: 0.04,
-      yoyo: true,
-      repeat: 4,
-      ease: 'none',
-      onComplete: () => gsap.set(titleFrontRef.current, { x: 0, skewX: 0, xPercent: xPct, yPercent: yPct }),
+    // AirZone full-opacity off-screen start with subtle energetic scale pop (0.88 -> 1.0)
+    gsap.set(inSlot.shoeStage, {
+      x: shoeInX,
+      y: 0,
+      scale: 0.88,
+      opacity: 1,
+      xPercent: -50,
+      yPercent: -50,
     })
-    gsap.to(titleBackRef.current, {
-      x: -10,
-      skewX: -4,
-      xPercent: xPct,
-      yPercent: yPct,
-      duration: 0.04,
-      yoyo: true,
-      repeat: 4,
-      ease: 'none',
-      onComplete: () => gsap.set(titleBackRef.current, { x: 0, skewX: 0, xPercent: xPct, yPercent: yPct }),
+    gsap.set([inSlot.titleBack, inSlot.titleFront], {
+      x: titleInX,
+      y: 0,
+      opacity: 1,
+      xPercent: nextXPct,
+      yPercent: -50,
     })
-
-    // Slingshot leaving bottle off-screen
-    if (shoeStageRef.current) {
-      gsap.to(shoeStageRef.current, {
-        x: exitX,
-        y: exitY,
-        scaleX: exitSc,
-        scaleY: direction === 'up' || direction === 'down' ? exitSc : 1,
-        skewX: exitSkew,
-        opacity: 0,
-        duration: 0.45,
-        ease: 'power4.in',
-      })
-    }
-
-    // Leaving letters scatter
-    const leavingLetters = [
-      ...titleBackRef.current.querySelectorAll('.letter:not(.hidden)'),
-      ...titleFrontRef.current.querySelectorAll('.letter:not(.hidden)'),
-    ]
-    leavingLetters.sort((a, b) => parseInt(a.getAttribute('data-idx')) - parseInt(b.getAttribute('data-idx')))
-
-    const isMobile = isMobileDevice()
-
-    if (isMobile) {
-      gsap.to([titleFrontRef.current, titleBackRef.current], {
-        x: letterExitX * 0.4,
-        y: letterExitY * 0.4,
-        opacity: 0,
-        duration: 0.28,
-        ease: 'power2.in',
-      })
-    } else {
-      gsap.to(leavingLetters, {
-        x: letterExitX,
-        y: letterExitY,
-        opacity: 0,
-        duration: 0.30,
-        stagger: 0.02,
-        ease: 'power3.in',
-      })
-    }
 
     const tl = gsap.timeline()
-    tl.to(vhsRef.current, { opacity: 0.35, duration: 0.12, ease: 'none' }, 0.35)
-    tl.to(vhsRef.current, { opacity: 0, duration: 0.55, ease: 'power2.out' }, 0.47)
-    
-    // Switch slide content at peak of flash
-    tl.call(() => { 
-      renderSlide(nextIndex, false, true) 
-    }, null, 0.35)
 
-    // New bottle crashes in with elastic settle
+    // ── t = 0.00s: Outgoing slide exits at full opacity (d = 800ms power3.inOut) ──
+    if (useVerticalDrop) {
+      tl.to(outSlot.shoeStage, {
+        y: isForward ? offY : -offY,
+        duration: 0.95,
+        ease: 'power2.inOut',
+      }, 0)
+    } else {
+      tl.to(outSlot.shoeStage, {
+        x: shoeOutX,
+        duration: 0.80,
+        ease: 'power3.inOut',
+      }, 0)
+    }
+
+    tl.to([outSlot.titleBack, outSlot.titleFront], {
+      x: titleOutX,
+      duration: 0.80,
+      ease: 'power3.inOut',
+    }, 0)
+
+    if (infoKickerRef.current && infoSubRef.current && voirPlusRef.current) {
+      tl.to([infoKickerRef.current, infoSubRef.current, voirPlusRef.current], {
+        opacity: 0,
+        duration: 0.28,
+        ease: 'power3.inOut',
+      }, 0)
+    }
+
+    // ── t = 0.20s: Incoming slide crosses paths from opposite side (d = 1300ms power2.inOut, smooth pop, zero lock!) ──
+    tl.to(inSlot.shoeStage, {
+      x: 0,
+      y: 0,
+      scale: 1,
+      duration: 1.30,
+      ease: 'power2.inOut',
+    }, 0.20)
+
+    tl.to([inSlot.titleBack, inSlot.titleFront], {
+      x: 0,
+      y: 0,
+      duration: 1.30,
+      ease: 'power2.inOut',
+    }, 0.20)
+
+    // Fade in new CTA info block
     tl.call(() => {
-      if (!shoeStageRef.current) return
-      gsap.killTweensOf(shoeStageRef.current)
-      
-      gsap.set(shoeStageRef.current, {
-        x: entryX,
-        y: entryY,
-        scaleX: direction === 'up' || direction === 'down' ? 0.6 : 0.6,
-        scaleY: direction === 'up' || direction === 'down' ? 0.6 : 1,
-        skewX: entrySkew,
-        opacity: 1,
-        xPercent: -50,
-        yPercent: -50,
-      })
-
-      gsap.to(shoeStageRef.current, {
-        x: 0,
-        y: 0,
-        scaleX: 1,
-        scaleY: 1,
-        skewX: 0,
-        opacity: 1,
-        xPercent: -50,
-        yPercent: -50,
-        duration: 1.30,
-        ease: 'back.out(1.8)',
-      })
-    }, null, 0.45)
-
-    // Slam new letters in with rapid stagger
-    tl.call(() => {
-      if (!titleFrontRef.current || !titleBackRef.current) return
-      const frontLetters = Array.from(titleFrontRef.current.querySelectorAll('.letter'))
-      const backLetters = Array.from(titleBackRef.current.querySelectorAll('.letter'))
-      const allNewLetters = [...frontLetters, ...backLetters]
-      gsap.killTweensOf(allNewLetters)
-
-      const isMobile = isMobileDevice()
-      const nextSlide = slides[nextIndex]
-
-      if (isMobile) {
-        gsap.set(allNewLetters, { opacity: 1, x: 0, y: 0 })
-        gsap.set([titleFrontRef.current, titleBackRef.current], {
-          x: letterEntryX * 0.4,
-          y: letterEntryY * 0.4,
-          opacity: 0,
-          xPercent: xPct,
-          yPercent: yPct
-        })
-
-        gsap.to([titleFrontRef.current, titleBackRef.current], {
-          x: 0,
-          y: 0,
-          opacity: 1,
-          xPercent: xPct,
-          yPercent: yPct,
-          duration: 0.7,
-          ease: 'power2.out',
-        })
-      } else {
-        const isAr = i18n.language === 'ar'
-        const length = isAr ? 1 : nextSlide.title.length
-
-        for (let i = 0; i < length; i++) {
-          const fl = frontLetters[i]
-          const bl = backLetters[i]
-          if (!fl || (!bl && !isAr)) continue
-
-          const isFVisible = !fl.classList.contains('hidden')
-          const isBVisible = bl ? !bl.classList.contains('hidden') : false
-
-          const targets = bl ? [fl, bl] : [fl]
-          const visibleTargets = []
-          if (isFVisible) visibleTargets.push(fl)
-          if (bl && isBVisible) visibleTargets.push(bl)
-
-          const delay = i * 0.035
-
-          gsap.set(targets, { 
-            x: letterEntryX, 
-            y: letterEntryY, 
-            skewX: letterEntrySkew 
-          })
-          gsap.set(visibleTargets, { opacity: 0 })
-
-          gsap.to(targets, {
-            x: 0,
-            y: 0,
-            skewX: 0,
-            duration: 0.90,
-            ease: 'power3.out',
-            delay: delay,
-          })
-
-          if (visibleTargets.length > 0) {
-            gsap.to(visibleTargets, {
-              opacity: 1,
-              duration: 0.90,
-              ease: 'power3.out',
-              delay: delay,
-            })
-          }
-        }
-      }
-    }, null, 0.55)
-
-    // Info block rises in
-    tl.call(() => {
+      syncCTA(nextSlide)
       if (infoKickerRef.current && infoSubRef.current && voirPlusRef.current) {
-        gsap.set([infoKickerRef.current, infoSubRef.current, voirPlusRef.current], { opacity: 0, y: 18 })
-        gsap.to([infoKickerRef.current, infoSubRef.current], {
+        gsap.set([infoKickerRef.current, infoSubRef.current, voirPlusRef.current], { opacity: 0, y: 12 })
+        gsap.to([infoKickerRef.current, infoSubRef.current, voirPlusRef.current], {
           opacity: 1,
           y: 0,
-          duration: 0.65,
-          stagger: 0.16,
-          delay: 0.25,
-          ease: 'power2.out',
-        })
-        gsap.to(voirPlusRef.current, {
-          opacity: 1,
-          y: 0,
-          duration: 0.65,
-          delay: 0.45,
-          ease: 'power2.out',
+          duration: 0.38,
+          stagger: 0.05,
+          ease: 'power3.inOut',
         })
       }
     }, null, 0.55)
 
+    // Hide outgoing slot cleanly once off-screen
     tl.call(() => {
-      s.glitchPower = 0
-      heroRef.current.classList.remove('is-glitching')
+      if (outSlot.root) outSlot.root.style.visibility = 'hidden'
+    }, null, 1.00)
+
+    // Unlock smoothly (continuous float already running — ZERO snap or fidget!)
+    tl.call(() => {
       s.transitioning = false
       s.paused = false
       scheduleAutoplay()
-    }, null, 2.20)
-  }, [renderSlide, scheduleAutoplay])
+    }, null, 1.50)
+  }, [populateSlot, syncCTA, scheduleAutoplay])
 
+  // Re-sync text when language changes
+  useEffect(() => {
+    const s = state.current
+    populateSlot(s.activeSlot, s.currentIndex)
+    syncCTA(slides[s.currentIndex])
+  }, [i18n.language, populateSlot, syncCTA])
+
+  // Initialize WebGL + offscreen visibility observer
   useEffect(() => {
     const s = state.current
     s.activeBackground = bgARef.current
@@ -931,7 +759,6 @@ export default function HeroWithProducts() {
     s.cursorPos.x = s.cursorTarget.x
     s.cursorPos.y = s.cursorTarget.y
 
-    const isMobileDevice = () => window.innerWidth <= 768 || window.matchMedia('(hover: none) and (pointer: coarse)').matches
     const isMobile = isMobileDevice()
 
     let visibilityObserver = null
@@ -945,106 +772,84 @@ export default function HeroWithProducts() {
       visibilityObserver.observe(heroRef.current)
     }
 
-    let rafGrain
-    if (!isMobile && grainRef.current) {
-      const grain = grainRef.current
-      const ctx = grain.getContext('2d', { willReadFrequently: true })
-      const nW = 256
-      const nH = 256
-      grain.width = nW
-      grain.height = nH
-      grain.style.width = '100%'
-      grain.style.height = '100%'
-      const imgData = ctx.createImageData(nW, nH)
-      const data = imgData.data
-
-      function drawGrain(ts) {
-        if (!s.isHeroVisible || (ts - s.lastNoiseTime < 40 && s.glitchPower < 0.5)) {
-          rafGrain = requestAnimationFrame(drawGrain)
-          return
-        }
-        s.lastNoiseTime = ts
-        const base = s.glitchPower > 0 ? Math.floor(100 + s.glitchPower * 90) : 22
-        const jitter = 40 + s.glitchPower * 120
-        for (let i = 0; i < data.length; i += 4) {
-          const v = Math.floor(jitter + Math.random() * (120 + s.glitchPower * 120))
-          data[i] = v
-          data[i + 1] = v
-          data[i + 2] = v
-          data[i + 3] = base
-        }
-        ctx.putImageData(imgData, 0, 0)
-        rafGrain = requestAnimationFrame(drawGrain)
-      }
-      rafGrain = requestAnimationFrame(drawGrain)
-    } else {
-      if (grainRef.current) grainRef.current.style.display = 'none'
-    }
-
     let cancelled = false
     let rafGL = 0
     let onResize = null
+    let initTimer = null
+    let idleId = null
 
-    if (!isMobile) {
-      ;(async () => {
-        try {
-          if (!isWebGLSupported()) return
+    // Always paint the instant CSS gradient first so the loader & LCP never wait on WebGL shader compile
+    applyCSSBackground(slides[s.currentIndex], s.activeBackground)
+    if (bgBRef.current) gsap.set(bgBRef.current, { opacity: 0 })
+    if (bgARef.current) gsap.set(bgARef.current, { opacity: 1 })
 
-          const canvas = glCanvasRef.current
-          const renderer = new THREE.WebGLRenderer({
-            canvas,
-            antialias: true,
-            alpha: false,
-            powerPreference: 'high-performance'
-          })
-          renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
-          renderer.setSize(window.innerWidth, window.innerHeight)
-          s.glRenderer = renderer
-          s.isGLActive = true
+    const initWebGL = () => {
+      if (cancelled || !isWebGLSupported() || !glCanvasRef.current) return
+      try {
+        const canvas = glCanvasRef.current
+        // Mobile optimization: render at 0.55x resolution (pixelRatio=1, antialias=false)
+        // stretched smoothly via CSS -> ~30x fewer pixels/frame vs 3x Retina DPR, keeping 60fps silky!
+        const resScale = isMobile ? 0.55 : 1.0
+        const getDims = () => ({
+          w: Math.max(1, Math.floor(window.innerWidth * resScale)),
+          h: Math.max(1, Math.floor(window.innerHeight * resScale)),
+        })
+        const renderer = new THREE.WebGLRenderer({
+          canvas,
+          antialias: !isMobile,
+          alpha: false,
+          powerPreference: isMobile ? 'low-power' : 'high-performance',
+        })
+        renderer.setPixelRatio(isMobile ? 1 : Math.min(window.devicePixelRatio, 2))
+        const dims = getDims()
+        renderer.setSize(dims.w, dims.h, false)
+        s.glRenderer = renderer
+        s.isGLActive = true
 
-          if (bgARef.current) bgARef.current.style.display = 'none'
-          if (bgBRef.current) bgBRef.current.style.display = 'none'
+        const scene = new THREE.Scene()
+        const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)
 
-          const scene = new THREE.Scene()
-          const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)
+        const initGrad = parseRadialGradient(slides[s.currentIndex].background)
+        const mat = new THREE.ShaderMaterial({
+          vertexShader,
+          fragmentShader,
+          uniforms: {
+            uTime: { value: 0 },
+            uProgress: { value: 1.0 },
+            uScanFreq: { value: isMobile ? 520.0 : 1200.0 },
+            uResolution: { value: new THREE.Vector2(dims.w, dims.h) },
+            uPrevCenter: { value: initGrad.center.clone() },
+            uPrevC0: { value: initGrad.colors[0].clone() },
+            uPrevC1: { value: initGrad.colors[1].clone() },
+            uPrevC2: { value: initGrad.colors[2].clone() },
+            uPrevC3: { value: initGrad.colors[3].clone() },
+            uPrevOffsets: { value: new THREE.Vector4(...initGrad.offsets) },
+            uNextCenter: { value: initGrad.center.clone() },
+            uNextC0: { value: initGrad.colors[0].clone() },
+            uNextC1: { value: initGrad.colors[1].clone() },
+            uNextC2: { value: initGrad.colors[2].clone() },
+            uNextC3: { value: initGrad.colors[3].clone() },
+            uNextOffsets: { value: new THREE.Vector4(...initGrad.offsets) },
+          },
+          depthWrite: false,
+          depthTest: false,
+        })
+        s.glMaterial = mat
+        scene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat))
 
-          const slide = slides[s.currentIndex]
-          const initialGrad = parseRadialGradient(slide.background)
+        const clock = new THREE.Clock()
 
-          const mat = new THREE.ShaderMaterial({
-            vertexShader,
-            fragmentShader,
-            uniforms: {
-              uTime: { value: 0 },
-              uProgress: { value: 1.0 },
-              uGlitch: { value: 0.0 },
-              uResolution: { value: new THREE.Vector2(window.innerWidth, window.innerHeight) },
-              
-              uPrevCenter: { value: initialGrad.center },
-              uPrevC0: { value: initialGrad.colors[0] },
-              uPrevC1: { value: initialGrad.colors[1] },
-              uPrevC2: { value: initialGrad.colors[2] },
-              uPrevC3: { value: initialGrad.colors[3] },
-              uPrevOffsets: { value: new THREE.Vector4(...initialGrad.offsets) },
-
-              uNextCenter: { value: initialGrad.center },
-              uNextC0: { value: initialGrad.colors[0] },
-              uNextC1: { value: initialGrad.colors[1] },
-              uNextC2: { value: initialGrad.colors[2] },
-              uNextC3: { value: initialGrad.colors[3] },
-              uNextOffsets: { value: new THREE.Vector4(...initialGrad.offsets) }
-            },
-            depthWrite: false,
-            depthTest: false,
-          })
-          s.glMaterial = mat
-          scene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat))
-
-          canvas.classList.add('is-ready')
-          renderSlide(s.currentIndex, true, true)
-
-          const clock = new THREE.Clock()
-          function animateGL() {
+        if (isMobile) {
+          // On-demand rendering on mobile: 0% GPU/battery at rest, 100% power during transitions!
+          const renderFrame = () => {
+            if (cancelled) return
+            mat.uniforms.uTime.value = clock.getElapsedTime()
+            renderer.render(scene, camera)
+          }
+          s.glWakeRender = renderFrame
+          renderFrame()
+        } else {
+          const animateGL = () => {
             if (cancelled) return
             rafGL = requestAnimationFrame(animateGL)
             if (!s.isHeroVisible) return
@@ -1052,55 +857,84 @@ export default function HeroWithProducts() {
             renderer.render(scene, camera)
           }
           animateGL()
-
-          onResize = () => {
-            renderer.setSize(window.innerWidth, window.innerHeight)
-            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
-            mat.uniforms.uResolution.value.set(window.innerWidth, window.innerHeight)
-          }
-          window.addEventListener('resize', onResize)
-        } catch (err) {
-          console.warn('Hero shader background initialization failed. Falling back to CSS backgrounds.', err)
         }
-      })()
+
+        // Render first frame, reveal canvas, then hide CSS fallback underneath (zero black flash)
+        canvas.classList.add('is-ready')
+        if (bgARef.current) bgARef.current.style.display = 'none'
+        if (bgBRef.current) bgBRef.current.style.display = 'none'
+
+        onResize = () => {
+          renderer.setPixelRatio(isMobile ? 1 : Math.min(window.devicePixelRatio, 2))
+          const d = getDims()
+          renderer.setSize(d.w, d.h, false)
+          mat.uniforms.uResolution.value.set(d.w, d.h)
+          if (isMobile && s.glWakeRender) s.glWakeRender()
+        }
+        window.addEventListener('resize', onResize)
+      } catch (err) {
+        console.warn('Hero WebGL init failed; keeping CSS backgrounds.', err)
+      }
+    }
+
+    if (isMobile) {
+      // Defer WebGL compilation on mobile until AFTER LoaderReveal finishes smoothly
+      initTimer = window.setTimeout(() => {
+        if (typeof window.requestIdleCallback === 'function') {
+          idleId = window.requestIdleCallback(initWebGL, { timeout: 600 })
+        } else {
+          initWebGL()
+        }
+      }, 1100)
     } else {
-      if (glCanvasRef.current) glCanvasRef.current.style.display = 'none'
-      renderSlide(s.currentIndex, true, true)
+      initWebGL()
     }
 
     return () => {
       cancelled = true
+      if (initTimer) window.clearTimeout(initTimer)
+      if (idleId && typeof window.cancelIdleCallback === 'function') window.cancelIdleCallback(idleId)
       if (visibilityObserver) visibilityObserver.disconnect()
-      cancelAnimationFrame(rafGrain)
       cancelAnimationFrame(rafGL)
+      s.glWakeRender = null
       if (onResize) window.removeEventListener('resize', onResize)
+      if (s.glRenderer) {
+        s.glRenderer.dispose()
+        s.glRenderer = null
+      }
     }
-  }, [renderSlide])
+  }, [])
 
+  // Initialize first slide, original magnetic arrows, mouse parallax/tilt, cursor, keyboard, autoplay
   useEffect(() => {
     const s = state.current
-    renderSlide(0, true)
-
-    const cursorPos = s.cursorPos
-    const cursorTarget = s.cursorTarget
-    let rafCursor
+    setSlotInitial(0, 0, true)
+    syncNav(slides[0])
+    syncCTA(slides[0])
+    syncDots(0)
 
     const isTouchDevice = () => window.matchMedia('(hover: none) and (pointer: coarse)').matches
     if (cursorRef.current && isTouchDevice()) {
       cursorRef.current.style.display = 'none'
     }
 
-    function animateCursor() {
-      if (s.isHeroVisible) {
-        cursorPos.x += (cursorTarget.x - cursorPos.x) * 0.15
-        cursorPos.y += (cursorTarget.y - cursorPos.y) * 0.15
-        if (cursorRef.current && !isTouchDevice()) {
-          cursorRef.current.style.transform = `translate(${cursorPos.x}px,${cursorPos.y}px) translate(-50%,-50%)`
+    const cursorPos = s.cursorPos
+    const cursorTarget = s.cursorTarget
+    let rafCursor = 0
+
+    if (!isTouchDevice()) {
+      const animateCursor = () => {
+        if (s.isHeroVisible) {
+          cursorPos.x += (cursorTarget.x - cursorPos.x) * 0.15
+          cursorPos.y += (cursorTarget.y - cursorPos.y) * 0.15
+          if (cursorRef.current) {
+            cursorRef.current.style.transform = `translate(${cursorPos.x}px,${cursorPos.y}px) translate(-50%,-50%)`
+          }
         }
+        rafCursor = requestAnimationFrame(animateCursor)
       }
-      rafCursor = requestAnimationFrame(animateCursor)
+      animateCursor()
     }
-    animateCursor()
 
     const hero = heroRef.current
     const onMouseMove = (e) => {
@@ -1132,17 +966,19 @@ export default function HeroWithProducts() {
     })
 
     const onKey = (e) => {
-      if (e.key === 'ArrowRight') glitchTo((s.currentIndex + 1) % slides.length)
-      if (e.key === 'ArrowLeft') glitchTo((s.currentIndex - 1 + slides.length) % slides.length)
+      if (e.key === 'ArrowRight') transitionTo((s.currentIndex + 1) % slides.length)
+      if (e.key === 'ArrowLeft') transitionTo((s.currentIndex - 1 + slides.length) % slides.length)
     }
+    const onBlur = () => { s.paused = true; clearTimeout(s.autoplay) }
+    const onFocus = () => { s.paused = false; scheduleAutoplay() }
     window.addEventListener('keydown', onKey)
-    window.addEventListener('blur', () => { s.paused = true; clearTimeout(s.autoplay) })
-    window.addEventListener('focus', () => { s.paused = false; scheduleAutoplay() })
+    window.addEventListener('blur', onBlur)
+    window.addEventListener('focus', onFocus)
 
-    // Nav hover triggers magnet effect (matches Testhero.html)
+    // Original magnetic ghost-nav buttons
     const navs = [
-      { container: document.querySelector('.ghost-nav.left'), btn: prevBtnRef.current, symbol: document.querySelector('.ghost-nav.left .arrow-symbol') },
-      { container: document.querySelector('.ghost-nav.right'), btn: nextBtnRef.current, symbol: document.querySelector('.ghost-nav.right .arrow-symbol') },
+      { container: hero.querySelector('.ghost-nav.left'), btn: prevBtnRef.current, symbol: hero.querySelector('.ghost-nav.left .arrow-symbol') },
+      { container: hero.querySelector('.ghost-nav.right'), btn: nextBtnRef.current, symbol: hero.querySelector('.ghost-nav.right .arrow-symbol') },
     ]
     navs.forEach(({ container, btn, symbol }) => {
       if (!container || !btn || !symbol) return
@@ -1154,39 +990,33 @@ export default function HeroWithProducts() {
         const rect = container.getBoundingClientRect()
         const dX = e.clientX - (rect.left + rect.width / 2)
         const dY = e.clientY - (rect.top + rect.height / 2)
-        gsap.to(container, { x: dX * 0.15, y: dY * 0.15, scale: 2.2, borderColor: 'rgba(255,255,255,.45)', backgroundColor: 'rgba(255,255,255,.04)', duration: 0.3, ease: 'power2.out' })
+        gsap.to(container, { x: dX * 0.15, y: dY * 0.15, scale: 1.45, borderColor: 'rgba(255,255,255,.45)', backgroundColor: 'rgba(255,255,255,.04)', duration: 0.3, ease: 'power2.out' })
         gsap.to(symbol, { x: dX * 0.32, y: dY * 0.32, scale: 1.15, duration: 0.3, ease: 'power2.out' })
       })
       btn.addEventListener('mouseleave', resetNav)
       btn.addEventListener('click', resetNav)
     })
 
-    // Float timeline
-    if (shoeFloatRef.current) {
-      if (s.floatTl) s.floatTl.kill()
-      s.floatTl = gsap.timeline({ repeat: -1, yoyo: true, defaults: { ease: 'sine.inOut' } })
-      s.floatTl.to(shoeFloatRef.current, { y: -20, rotationZ: 1.5, duration: 3.2 }, 0)
-    }
-
-    // Tilt handlers
+    // Smooth mouse tilt/parallax on active slot (never snaps during or after transitions)
     const applyTilt = () => {
-      if (!shoeTiltRef.current) return
+      const activeSlot = getSlot(s.activeSlot)
+      if (!activeSlot.shoeTilt) return
       const t = s.tilt
-      shoeTiltRef.current.style.transform = `translate3d(${t.x}px, ${t.y}px, 0px) rotateY(${t.ry}deg) rotateX(${t.rx}deg) scale(${t.scale})`
+      activeSlot.shoeTilt.style.transform = `translate3d(${t.x}px, ${t.y}px, 0px) rotateY(${t.ry}deg) rotateX(${t.rx}deg)`
     }
 
-    s.setTiltX = gsap.quickTo(s.tilt, 'x', { duration: 0.6, ease: 'power2.out', onUpdate: applyTilt })
-    s.setTiltY = gsap.quickTo(s.tilt, 'y', { duration: 0.6, ease: 'power2.out', onUpdate: applyTilt })
-    s.setTiltRY = gsap.quickTo(s.tilt, 'ry', { duration: 0.7, ease: 'power2.out', onUpdate: applyTilt })
-    s.setTiltRX = gsap.quickTo(s.tilt, 'rx', { duration: 0.7, ease: 'power2.out', onUpdate: applyTilt })
+    s.setTiltX  = gsap.quickTo(s.tilt, 'x',  { duration: 0.7, ease: 'power3.out', onUpdate: applyTilt })
+    s.setTiltY  = gsap.quickTo(s.tilt, 'y',  { duration: 0.7, ease: 'power3.out', onUpdate: applyTilt })
+    s.setTiltRY = gsap.quickTo(s.tilt, 'ry', { duration: 0.75, ease: 'power3.out', onUpdate: applyTilt })
+    s.setTiltRX = gsap.quickTo(s.tilt, 'rx', { duration: 0.75, ease: 'power3.out', onUpdate: applyTilt })
 
     const onHeroMove = (e) => {
       if (isTouchDevice()) return
       const rect = hero.getBoundingClientRect()
       const dX = (e.clientX - (rect.left + rect.width / 2)) / (rect.width / 2)
       const dY = (e.clientY - (rect.top + rect.height / 2)) / (rect.height / 2)
-      s.setTiltX(dX * 18)
-      s.setTiltY(dY * 10)
+      s.setTiltX(dX * 22)
+      s.setTiltY(dY * 11)
       s.setTiltRY(dX * 8)
       s.setTiltRX(-dY * 6)
     }
@@ -1204,15 +1034,19 @@ export default function HeroWithProducts() {
     scheduleAutoplay()
     return () => {
       cancelAnimationFrame(rafCursor)
+      clearTimeout(s.autoplay)
       window.removeEventListener('mousemove', onMouseMove)
       window.removeEventListener('keydown', onKey)
+      window.removeEventListener('blur', onBlur)
+      window.removeEventListener('focus', onFocus)
       hero.removeEventListener('mouseenter', onEnter)
       hero.removeEventListener('mouseleave', onLeave)
       hero.removeEventListener('mousemove', onHeroMove)
       hero.removeEventListener('mouseleave', onHeroLeave)
-      if (s.floatTl) s.floatTl.kill()
+      s.floatTIs.forEach((tl) => tl && tl.kill())
+      s.floatTIs = [null, null]
     }
-  }, [renderSlide, glitchTo, scheduleAutoplay])
+  }, [setSlotInitial, syncCTA, transitionTo, scheduleAutoplay])
 
   const handleHeroClick = (event) => {
     if (event.target.closest('a, button, input, textarea, select')) return
@@ -1222,38 +1056,33 @@ export default function HeroWithProducts() {
     }
   }
 
+  const renderSlotMarkup = (refsObj, slotKey) => (
+    <div className="hero-slot" key={slotKey} ref={(el) => { refsObj.current.root = el }}>
+      <div className="title-stage">
+        <div className="title-layer back" ref={(el) => { refsObj.current.titleBack = el }} />
+        <div className="title-layer front" ref={(el) => { refsObj.current.titleFront = el }} />
+      </div>
+
+      <div className="shoe-stage" ref={(el) => { refsObj.current.shoeStage = el }}>
+        <div className="shoe-shadow" />
+        <div className="shoe-float" ref={(el) => { refsObj.current.shoeFloat = el }}>
+          <div className="shoe-base" ref={(el) => { refsObj.current.shoeBase = el }}>
+            <div className="shoe-tilt" ref={(el) => { refsObj.current.shoeTilt = el }}>
+              <div className="shoe-media-mount" ref={(el) => { refsObj.current.shoeMount = el }} aria-hidden="true" />
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+
   return (
     <main className="hero hero-with-products" id="hero" ref={heroRef} onClick={handleHeroClick}>
       <canvas id="hero-gl-canvas" className="bg-gl-canvas" ref={glCanvasRef} />
       <div className="bg-layer is-active" id="bgA" ref={bgARef} />
       <div className="bg-layer" id="bgB" ref={bgBRef} />
       <div className="bg-veil" />
-      <canvas className="grain" id="grain" ref={grainRef} />
-      <div className="glitch-overlay" id="glitchOverlay" ref={glitchRef} aria-hidden="true" />
       <div className="crt-overlay" aria-hidden="true" />
-      <div className="vhs-flash-overlay" id="vhsFlash" ref={vhsRef} aria-hidden="true" />
-
-      <svg className="fx-defs" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
-        <filter id="liquidDisplacement" x="-20%" y="-20%" width="140%" height="140%">
-          <feTurbulence type="fractalNoise" baseFrequency="0.03" numOctaves="3" result="noise" />
-          <feDisplacementMap id="liquidMap" in="SourceGraphic" in2="noise" scale="0" xChannelSelector="R" yChannelSelector="G" />
-        </filter>
-        <filter id="chromaticGlitch" x="-20%" y="-20%" width="140%" height="140%">
-          <feOffset in="SourceGraphic" dx="-4" dy="0" result="redShift">
-            <animate attributeName="dx" values="-4;0;-3;0" dur="0.18s" repeatCount="indefinite" />
-          </feOffset>
-          <feColorMatrix in="redShift" type="matrix" values="1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0" result="red" />
-          <feOffset in="SourceGraphic" dx="4" dy="0" result="blueShift">
-            <animate attributeName="dx" values="4;0;3;0" dur="0.16s" repeatCount="indefinite" />
-          </feOffset>
-          <feColorMatrix in="blueShift" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 1 0" result="blue" />
-          <feMerge>
-            <feMergeNode in="red" />
-            <feMergeNode in="blue" />
-            <feMergeNode in="SourceGraphic" />
-          </feMerge>
-        </filter>
-      </svg>
 
       <header className="nav">
         <div className="logo">FLEX SUPPS</div>
@@ -1269,32 +1098,31 @@ export default function HeroWithProducts() {
       </header>
 
       <div className="ghost-nav left">
-        <button type="button" id="prevBtn" ref={prevBtnRef} aria-label="Previous slide" onClick={() => glitchTo((state.current.currentIndex - 1 + slides.length) % slides.length)}>
+        <button
+          type="button"
+          id="prevBtn"
+          ref={prevBtnRef}
+          aria-label="Previous slide"
+          onClick={() => transitionTo((state.current.currentIndex - 1 + slides.length) % slides.length)}
+        >
           <span className="arrow-symbol">←</span>
         </button>
       </div>
       <div className="ghost-nav right">
-        <button type="button" id="nextBtn" ref={nextBtnRef} aria-label="Next slide" onClick={() => glitchTo((state.current.currentIndex + 1) % slides.length)}>
+        <button
+          type="button"
+          id="nextBtn"
+          ref={nextBtnRef}
+          aria-label="Next slide"
+          onClick={() => transitionTo((state.current.currentIndex + 1) % slides.length)}
+        >
           <span className="arrow-symbol">→</span>
         </button>
       </div>
 
       <section className="stage" id="stage" aria-live="polite">
-        <div className="title-stage">
-          <div className="title-layer back" ref={titleBackRef} />
-          <div className="title-layer front" ref={titleFrontRef} />
-        </div>
-
-        <div className="shoe-stage" ref={shoeStageRef}>
-          <div className="shoe-shadow" />
-          <div className="shoe-float" ref={shoeFloatRef}>
-            <div className="shoe-base" ref={shoeBaseRef}>
-              <div className="shoe-tilt" ref={shoeTiltRef}>
-                <div id="shoeSvgMount" className="shoe-media-mount" ref={shoeMountRef} aria-hidden="true" />
-              </div>
-            </div>
-          </div>
-        </div>
+        {renderSlotMarkup(slotARefs, 'slot-a')}
+        {renderSlotMarkup(slotBRefs, 'slot-b')}
 
         <div className="info-block">
           <div className="info-line kicker" ref={infoKickerRef}>HIGH QUALITY</div>
@@ -1313,7 +1141,7 @@ export default function HeroWithProducts() {
             data-index={i}
             role="tab"
             aria-label={`Go to ${slide.title}`}
-            onClick={() => glitchTo(i)}
+            onClick={() => transitionTo(i)}
           />
         ))}
       </div>
